@@ -1,0 +1,40 @@
+schema: spec-driven
+
+# Contexto lido antes de escrever proposta, spec, design ou tarefas.
+context: |
+  Language: Portuguese (Brazil)
+  All artifacts must be written in Portuguese (Brazil).
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  Este repositório (maxrosan/readest) é um fork do readest/readest. O remoto origin é o fork e upstream é o projeto original.
+  O código, os comentários e os textos-fonte da interface continuam em inglês, como no upstream; só os artefatos do OpenSpec ficam em português.
+  O app principal fica em apps/readest-app (Next.js 16 + Tauri v2) e atende web, desktop, Android e iOS. Há também plugins em apps/ (KOReader, Calibre e CrossPoint).
+  Antes de planejar ou alterar o app, leia apps/readest-app/AGENTS.md, LESSONS.md e as regras em apps/readest-app/.claude/rules/. Se este arquivo divergir deles, siga os arquivos do app e avise.
+  Neste clone Windows, os links simbólicos viraram arquivos de texto: CLAUDE.md não carrega AGENTS.md, e as subpastas de .agents/ não abrem. Use AGENTS.md e .claude/ diretamente.
+  Em LESSONS.md e nas regras, os fluxos de revisão e merge de PRs são do mantenedor do upstream; aqui, commit, push, PR e merge só acontecem quando uma pessoa pede.
+  O Next.js 16 tem mudanças incompatíveis: consulte node_modules/next/dist/docs/, a partir de apps/readest-app, antes de usar as APIs.
+  O motor de leitura (packages/foliate-js) e os outros submódulos são repositórios separados, e o fork não tem cópia própria deles. Mudança em um submódulo exige um fork dele antes.
+  O submódulo apps/readest-app/.claude/skills/gstack não foi baixado de propósito; as skills dele citadas no AGENTS.md não estão disponíveis.
+  O .env versionado traz configurações padrão de Supabase e PostHog do upstream. Não use contas nem dados reais em testes.
+  O projeto usa a licença AGPL-3.0.
+
+rules:
+  proposal:
+    - Faça uma change por objetivo e diga o que fica fora do escopo.
+    - Liste as plataformas afetadas (web, Windows, macOS, Linux, Android, iOS, e-ink) e as que não mudam.
+    - Diga se a mudança toca em submódulo, dependência, formato de dados salvos ou sincronização.
+  specs:
+    - Escreva cenários observáveis, com entrada e resultado que possam ser testados.
+    - Quando o comportamento depender da plataforma ou do formato do livro, diga qual no cenário.
+  design:
+    - Prefira a solução mínima, sem abstrações ou configurações que não foram pedidas.
+    - Verifique se outras telas usam o mesmo mecanismo e diga quais entram na mudança; em código de renderização compartilhado, limite o efeito ao necessário.
+    - Para mudanças de interface, siga o DESIGN.md e cubra modo claro e escuro, e-ink, RTL, áreas seguras e traduções.
+    - Inclua uma seção "Como testar" que ligue cada cenário a um teste automatizado ou a uma verificação manual.
+  tasks:
+    - Para mudança de comportamento, escreva antes um teste que falhe na verificação esperada, e não por erro de tipo, import ou configuração. Registre o resultado antes e depois. Se não houver comportamento a testar, diga como a mudança será conferida.
+    - Textos novos da interface usam a chave em inglês e passam por i18n, conforme docs/i18n.md; inclua a extração e as traduções.
+    - Inclua as verificações aplicáveis de apps/readest-app/.claude/rules/verification.md. No mínimo, rode pnpm test --run e pnpm lint quando houver mudança no app.
+    - Se src-tauri mudar, inclua também pnpm fmt:check, pnpm clippy:check e pnpm test:rust.
+    - Se uma dependência for adicionada ou atualizada, inclua pnpm build-web e o build do pacote Nix, atualizando os hashes quando necessário.
+    - Inclua uma verificação de uso real nas plataformas afetadas. Registre o que foi executado e o resultado; o que não puder ser executado fica como "não executado", com o motivo.
