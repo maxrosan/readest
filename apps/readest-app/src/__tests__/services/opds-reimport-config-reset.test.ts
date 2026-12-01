@@ -55,7 +55,7 @@ class TestAppService extends BaseAppService {
     }),
     copyFile: vi.fn(),
     removeFile: vi.fn(),
-    readDir: vi.fn(),
+    readDir: vi.fn(async () => []),
     createDir: vi.fn(),
     removeDir: vi.fn(async (dir: string) => {
       // Directory retirement: drop that hash dir's config from the tree.

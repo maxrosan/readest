@@ -7,6 +7,8 @@ import { Book, BookConfig, BookNote } from '@/types/book';
 import { SystemSettings } from '@/types/settings';
 import type { PageStatEvent, StatBook } from '@/types/statistics';
 import { StatisticsDb } from '@/services/statistics/statisticsDb';
+import { restoreNotebooks } from '@/services/sectionNotebook/lifecycle';
+import { getNotebookBackupFilename, getNotebookFilename } from '@/services/sectionNotebook/storage';
 import { getBookDirOfPath, getLibraryFilename, getLocalBookFilename } from '@/utils/book';
 import { getAbsOfflineDir } from '@/utils/audiobook';
 import { stampBookConfigSchema } from '@/utils/serializer';
@@ -635,6 +637,20 @@ async function restoreLibraryEntries(
   const configMerges: FileEntry[] = [];
   const bulkEntries: FileEntry[] = [];
   const orphanImports: FileEntry[] = [];
+  // A book's notebooks are merged, never extracted, also for a book that is
+  // new here: their drafts may still be edited on the device they came from.
+  const notebookEntries = new Map<string, { main?: FileEntry; backup?: FileEntry }>();
+  const addBulkEntry = (entry: FileEntry) => {
+    const dir = getBookDirOfPath(entry.filename);
+    const copy =
+      dir && entry.filename === getNotebookFilename(dir)
+        ? 'main'
+        : dir && entry.filename === getNotebookBackupFilename(dir)
+          ? 'backup'
+          : null;
+    if (dir && copy) notebookEntries.set(dir, { ...notebookEntries.get(dir), [copy]: entry });
+    else bulkEntries.push(entry);
+  };
 
   for (const backupBook of backupBooks) {
     const existingBook = currentBooksMap.get(backupBook.hash);
@@ -646,7 +662,8 @@ async function restoreLibraryEntries(
     if (existingBook) {
       // Update: override book file and cover, merge config
       for (const entry of bookFileEntries) {
-        (entry.filename.endsWith('/config.json') ? configMerges : bulkEntries).push(entry);
+        if (entry.filename.endsWith('/config.json')) configMerges.push(entry);
+        else addBulkEntry(entry);
       }
 
       // Merge book metadata (timestamps, deletedAt reconciliation). A book
@@ -661,7 +678,7 @@ async function restoreLibraryEntries(
       if (!(await appService.exists(bookDir, 'Books'))) {
         await appService.createDir(bookDir, 'Books');
       }
-      bulkEntries.push(...bookFileEntries);
+      bookFileEntries.forEach(addBulkEntry);
       currentBooks.push(backupBook);
       currentBooksMap.set(backupBook.hash, backupBook);
       booksAdded++;
@@ -682,11 +699,12 @@ async function restoreLibraryEntries(
     if (!(await appService.exists(hash, 'Books'))) {
       await appService.createDir(hash, 'Books');
     }
-    bulkEntries.push(...orphanEntries);
+    orphanEntries.forEach(addBulkEntry);
     orphanImports.push(bookEntry);
   }
 
-  const total = configMerges.length + bulkEntries.length + orphanImports.length;
+  const total =
+    configMerges.length + bulkEntries.length + notebookEntries.size + orphanImports.length;
   let done = 0;
   const tick = (name: string) => onProgress?.(++done, total, name);
 
@@ -714,6 +732,16 @@ async function restoreLibraryEntries(
   done = configMerges.length + bulkEntries.length;
   for (const { filename, json } of mergedConfigs) {
     await appService.writeFile(filename, 'Books', json);
+  }
+
+  const readText = async (entry: FileEntry | undefined) =>
+    entry && new TextDecoder().decode(await entry.getData!(new Uint8ArrayWriter()));
+  for (const [hash, { main, backup }] of notebookEntries) {
+    tick(getNotebookFilename(hash));
+    await restoreNotebooks(appService, hash, {
+      main: await readText(main),
+      backup: await readText(backup),
+    });
   }
 
   for (const bookEntry of orphanImports) {

@@ -43,6 +43,7 @@ import { useRendererInputListeners } from '../../hooks/useRendererInputListeners
 import { useBookOrbitNotesSync } from '../../hooks/useBookOrbitNotesSync';
 import { useGrimmoryNotesSync } from '../../hooks/useGrimmoryNotesSync';
 import { useNotesSync } from '../../hooks/useNotesSync';
+import { useNotebookSync } from '../../hooks/useNotebookSync';
 import { useReadwiseSync } from '../../hooks/useReadwiseSync';
 import { useHardcoverSync } from '../../hooks/useHardcoverSync';
 import { usePageboundSync } from '../../hooks/usePageboundSync';
@@ -253,6 +254,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   const saveBooknoteNoteText = useSaveBooknoteNoteText(bookKey);
 
   useNotesSync(bookKey);
+  useNotebookSync(bookKey);
   useReadwiseSync(bookKey);
   useNotionSync(bookKey);
   useObsidianSync(bookKey);

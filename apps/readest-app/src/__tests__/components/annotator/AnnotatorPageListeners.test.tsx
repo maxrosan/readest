@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   handleTouchStart: vi.fn(),
   handleMouseDown: vi.fn(),
   handleContextmenu: vi.fn(),
+  useNotebookSync: vi.fn(),
 }));
 
 const settings = {
@@ -128,6 +129,9 @@ vi.mock('@/hooks/useFileSelector', () => ({
 }));
 
 vi.mock('@/app/reader/hooks/useNotesSync', () => ({ useNotesSync: () => {} }));
+vi.mock('@/app/reader/hooks/useNotebookSync', () => ({
+  useNotebookSync: h.useNotebookSync,
+}));
 vi.mock('@/app/reader/hooks/useBookOrbitNotesSync', () => ({ useBookOrbitNotesSync: () => {} }));
 vi.mock('@/app/reader/hooks/useGrimmoryNotesSync', () => ({ useGrimmoryNotesSync: () => {} }));
 vi.mock('@/app/reader/hooks/useReadwiseSync', () => ({ useReadwiseSync: () => {} }));
@@ -215,6 +219,18 @@ const loadPage = (page: Page, index: number) =>
   act(() => {
     h.onLoad!(new CustomEvent('load', { detail: { doc: page.doc, index } }));
   });
+
+describe('Annotator section notebooks', () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  test('sync for the open book', () => {
+    render(<Annotator bookKey='book-1' contentInsets={{ top: 0, right: 0, bottom: 0, left: 0 }} />);
+    expect(h.useNotebookSync).toHaveBeenCalledWith('book-1');
+  });
+});
 
 describe('Annotator page listeners', () => {
   afterEach(() => {

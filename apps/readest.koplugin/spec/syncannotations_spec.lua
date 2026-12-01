@@ -253,6 +253,68 @@ describe("readest_syncannotations", function()
         end)
     end)
 
+    -- Readest stores section notebooks as notes with no xpointer. They are not
+    -- highlights: a pull neither adds nor removes anything for them, and a push
+    -- never sends them back.
+    describe("section notebook items", function()
+        local ITEM = "nb-11111111-1111-4111-8111-111111111111"
+
+        local function pull(item, annotations)
+            local doc = makeDocSettings({
+                partial_md5_checksum = "book",
+                readest_sync = { meta_hash_v1 = "meta" },
+            })
+            local ui = {
+                doc_settings = doc,
+                document = { info = { has_pages = false }, getPageFromXPointer = function() return 1 end },
+                annotation = { annotations = annotations or {}, addItem = function(self, added)
+                    self.annotations[#self.annotations + 1] = added
+                    return #self.annotations
+                end },
+                handleEvent = function() end,
+            }
+            SyncAnnotations:pull(ui, {}, {
+                pullChanges = function(_, _, cb)
+                    cb(true, { notes = {
+                        item,
+                        { id = "remote", type = "annotation", xpointer0 = "/three", xpointer1 = "/four" },
+                    } })
+                end,
+            }, "book", "meta", nil, false, true)
+            return ui
+        end
+
+        local function ids(ui)
+            local out = {}
+            for _, annotation in ipairs(ui.annotation.annotations) do
+                out[#out + 1] = annotation.id
+            end
+            return out
+        end
+
+        it("adds no highlight for an item", function()
+            local ui = pull({ id = ITEM, type = "notebook-item", cfi = "", note = "{}" })
+            assert.are.same({ "remote" }, ids(ui))
+        end)
+
+        it("removes no highlight for a deleted item", function()
+            local ui = pull(
+                { id = ITEM, type = "notebook-item", cfi = "", note = "", deleted_at = "2026-12-01T00:00:00" },
+                { { id = "local", drawer = "lighten", pos0 = "/one", pos1 = "/two" } })
+            assert.are.same({ "local", "remote" }, ids(ui))
+        end)
+
+        it("sends no item back after a pull", function()
+            local ui = pull({ id = ITEM, type = "notebook-item", cfi = "", note = "{}" })
+            local captured
+            SyncAnnotations:push(ui, {}, {
+                pushChanges = function(_, payload) captured = payload end,
+            }, false, true)
+            assert.are.equal(1, #captured.notes)
+            assert.are.equal("remote", captured.notes[1].id)
+        end)
+    end)
+
     describe("recordDeletion", function()
         it("records a tombstone for a deleted highlight", function()
             local doc_settings = makeDocSettings({

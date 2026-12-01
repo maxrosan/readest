@@ -1,6 +1,7 @@
 import { AppService, BaseDir, FileItem } from '@/types/system';
 import { Book } from '@/types/book';
 import { getAudiobookDirectory } from '@/services/audiobook/storage';
+import { isNotebookFilename } from '@/services/sectionNotebook/storage';
 import { getBookDirOfPath } from './book';
 
 export interface CacheClearProgress {
@@ -64,7 +65,7 @@ export const getCacheEntries = async (
 /**
  * Sidecars that are never reclaimed. A plain (non-purge) delete keeps them in
  * a soft-deleted book's dir on purpose so a re-download resumes with its
- * cover, progress, and notes, and a transiently opened file keeps its
+ * cover, progress, notes, and notebooks, and a transiently opened file keeps its
  * progress in a dir no saved row owns. The paired audiobook copies under
  * `audiobook/` stay with them: config.json still points at those files, and
  * only the pairing's own removal path clears that association.
@@ -130,7 +131,8 @@ export const getOrphanedBookEntries = async (
     if (!dir || liveHashes.has(dir)) continue;
     const path = file.path.replace(/\\/g, '/');
     if (!includeDeletedBooks || !deletedHashes.has(dir)) {
-      if (KEPT_SIDECARS.has(path.slice(dir.length + 1))) continue;
+      const name = path.slice(dir.length + 1);
+      if (KEPT_SIDECARS.has(name) || isNotebookFilename(name)) continue;
       if (path.startsWith(`${getAudiobookDirectory(dir)}/`)) continue;
       if (!(await isSettled(dir))) continue;
     }

@@ -2,6 +2,7 @@ import { BookConfig, BookNote } from '@/types/book';
 import { DBBookConfig, DBBookNote } from '@/types/records';
 import { SyncClient } from '@/libs/sync';
 import { isReadestCloudEnabled } from '@/services/sync/cloudSyncProvider';
+import { recordFromNote, recordToNote } from '@/services/sectionNotebook/codec';
 import { useSettingsStore } from '@/store/settingsStore';
 import { transformBookNoteFromDB } from '@/utils/transform';
 
@@ -12,7 +13,8 @@ import { transformBookNoteFromDB } from '@/utils/transform';
  *
  * Both are overwritten with newer records rather than hard-deleted, so the
  * erase propagates to other signed-in devices through the normal pull: notes
- * get a `deletedAt` tombstone, and the config's position fields are nulled.
+ * get a `deletedAt` tombstone, section notebook items lose their content with
+ * it, and the config's position fields are nulled.
  *
  * A device with Readest Cloud switched off doesn't sync progress or notes
  * with it, so the purge sends nothing there and works offline (#7826).
@@ -28,7 +30,13 @@ export const purgeCloudBookData = async (bookHash: string, syncClient = new Sync
   const now = Date.now();
   const deletedNotes: BookNote[] = ((notes ?? []) as unknown as DBBookNote[])
     .filter((note) => note.book_hash === bookHash && !note.deleted_at)
-    .map((note) => ({ ...transformBookNoteFromDB(note), deletedAt: now, updatedAt: now }));
+    .map((row) => {
+      const note = transformBookNoteFromDB(row);
+      const record = recordFromNote(note);
+      return record
+        ? recordToNote({ ...record, deletedAt: now }, bookHash)
+        : { ...note, deletedAt: now, updatedAt: now };
+    });
 
   // Explicit nulls (not undefined, which JSON drops) clear the columns.
   const clearedConfigs = ((configs ?? []) as unknown as DBBookConfig[])
