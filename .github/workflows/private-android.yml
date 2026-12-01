@@ -1,0 +1,107 @@
+# Builds an unsigned Android app that only uses a private server. It has no
+# secrets: the app is signed later, on the owner's computer.
+name: Private Android app
+
+on:
+  push:
+    branches: [android]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-android
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'maxrosan/readest'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    env:
+      PRIVATE_SITE: https://solar-readest.uuclvw.easypanel.host
+      READEST_ANDROID_APP_ID: com.maxrosan.readest
+      READEST_ANDROID_APP_NAME: Readest Max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: initialize git submodules
+        run: git submodule update --init --recursive
+
+      - name: setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: setup node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: setup Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          # The legacy `tools` package no longer exists.
+          packages: 'platform-tools'
+
+      - name: install NDK
+        run: sdkmanager "ndk;28.2.13676358"
+
+      - name: install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: copy vendor files
+        run: pnpm --filter @readest/readest-app setup-vendors
+
+      - name: install Rust stable
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        with:
+          key: private-android
+
+      - name: read the server's public settings
+        working-directory: apps/readest-app
+        run: node scripts/private-android-env.mjs "$PRIVATE_SITE" >> "$GITHUB_ENV"
+
+      - name: build
+        working-directory: apps/readest-app
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: |
+          set -euo pipefail
+          rm -rf src-tauri/gen/android
+          pnpm tauri android init
+          pnpm tauri icon ../../data/icons/readest-book.png
+          git checkout .
+
+          # `init` writes the name here, and Git ignores this file.
+          strings=src-tauri/gen/android/app/src/main/res/values/strings.xml
+          sed -i -E "s#(<string name=\"(app_name|main_activity_title)\">)[^<]*#\1$READEST_ANDROID_APP_NAME#" "$strings"
+          grep -q "\"app_name\">$READEST_ANDROID_APP_NAME<" "$strings"
+
+          pnpm tauri android build --apk -t aarch64
+
+      - name: collect the app
+        run: |
+          set -euo pipefail
+          out=apps/readest-app/src-tauri/gen/android/app/build/outputs/apk/universal/release
+          mkdir dist
+          cp "$out/app-universal-release-unsigned.apk" dist/readest-max-unsigned.apk
+          cd dist && sha256sum readest-max-unsigned.apk | tee readest-max-unsigned.apk.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: readest-max-unsigned
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

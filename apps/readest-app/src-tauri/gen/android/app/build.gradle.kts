@@ -47,7 +47,9 @@ android {
                         ?.substringAfter("=")?.trim()?.trim('"', '\'')?.takeIf { it.isNotEmpty() }
                 }
             ?: ""
-        applicationId = "com.bilingify.readest"
+        // A private build sets its own ID, so it can't clash with the official app.
+        applicationId = System.getenv("READEST_ANDROID_APP_ID")?.takeIf { it.isNotBlank() }
+            ?: "com.bilingify.readest"
         minSdk = 26
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
