@@ -48,6 +48,10 @@ setup() {
   grep -q '^\[gdrive\]' "$RCLONE_CONFIG.new" || fail 'the [gdrive] section is missing'
   grep -q '^scope *= *drive\.file *$' "$RCLONE_CONFIG.new" ||
     fail 'the scope must be drive.file, which only allows files created by rclone'
+  # rclone's shared client stops working during 2026
+  grep -q '^client_id *= *[^ ]' "$RCLONE_CONFIG.new" &&
+    grep -q '^client_secret *= *[^ ]' "$RCLONE_CONFIG.new" ||
+    fail 'use your own client_id and client_secret'
   echo 'Paste the alert address (https://...) and press Enter:'
   read -r address
   [[ $address =~ ^https://[^\"[:space:]]+$ ]] || fail 'that is not a valid https address'

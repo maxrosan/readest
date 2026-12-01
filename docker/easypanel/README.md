@@ -1,9 +1,9 @@
 # Readest Cloud on EasyPanel
 
 This folder has the settings for a private Readest Cloud hosted on EasyPanel.
-**Don't add real books yet.** Backups are written but haven't been tested. The full stack has
-only been tested with fake data, without a domain, and with the official web
-image. The plan and the test results are in
+**Don't add real books yet.** The backup service is installed, but no backup
+or restore has been made yet. The full stack has only been tested with fake data
+and the official web image. The plan and the test results are in
 `openspec/changes/host-readest-cloud`.
 
 | File | Purpose |
@@ -14,6 +14,7 @@ image. The plan and the test results are in
 | `.env.example` | The required settings, without secrets |
 | `generate-secrets.mjs` | Creates `.env` with new secrets |
 | `account.mjs` | Creates accounts and changes passwords |
+| `authorize-drive.mjs` | Lets backups use Google Drive |
 | `backup/` | Encrypted daily backups |
 | `restore.compose.yaml` | Restores a backup to new, empty volumes |
 | `tests/` | Storage and edge test (STO), account test (CON) and full stack test (STK) |
@@ -28,8 +29,8 @@ pnpm test --run src/__tests__/docker/easypanel-compose.test.ts
 
 ## Installing
 
-Steps 1 to 5 worked on the first install, which didn't have backups. **Step 6
-hasn't been tested yet.** Stop if a result is different. Don't
+Steps 1 to 5 worked on the first install. Backups were only added later, in an
+update. **Step 6 hasn't been tested yet.** Stop if a result is different. Don't
 change the service by trial and error, and don't add real books before backups
 work and a restore has been tested.
 
@@ -161,17 +162,30 @@ starts.
    create a check with a period of one day and a grace time of a few hours. Its
    address must accept `/fail` at the end. Turn on its notifications and treat
    the address like a password.
-3. Install rclone on a computer with a browser and run the command below. **In
-   the browser, allow access only to files created by rclone.**
+3. rclone's shared Google client stops working during 2026, so [create your
+   own](https://rclone.org/drive/#making-your-own-client-id), with two changes:
+   - under **Data Access**, add only
+     `https://www.googleapis.com/auth/drive.file`, not the scopes listed there;
+   - under **Audience**, **publish the app**. In "Testing", Google ends the
+     access after a week, and the backups stop.
+
+   **Keep the client ID and secret away from the server, with
+   `RESTIC_PASSWORD`.** Only this client can use the backups in Google Drive, so
+   a restore may need them. Don't delete its Google Cloud project.
+4. Install rclone on a computer with Node.js and a browser. In the repository
+   folder, run the command below and authorize the access in the browser. **Don't
+   use `rclone config` instead: it shows the access on the screen.**
 
    ```bash
-   rclone config create gdrive drive scope=drive.file
+   node docker/easypanel/authorize-drive.mjs
    ```
 
-4. Find the file with `rclone config file`. Copy **only the `[gdrive]` section**,
-   without showing it to anyone.
+   It creates `readest-gdrive.conf` in your user folder. Copy its contents
+   without showing them to anyone.
 5. In EasyPanel, open a terminal in the `backup` container and run this. Paste
-   that section and then the address. Neither is shown on the screen:
+   the contents and then the address. Neither is shown on the screen. When it
+   says `Saved. Google Drive works.`, delete `readest-gdrive.conf` and clear the
+   clipboard:
 
    ```bash
    bash /backup.sh setup
