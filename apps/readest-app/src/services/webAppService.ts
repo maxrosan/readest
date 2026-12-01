@@ -174,6 +174,8 @@ const indexedDBFileSystem: FileSystem = {
 
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);
+      // A full disk can abort the commit with no error event.
+      transaction.onabort = () => reject(transaction.error);
     });
   },
   async removeFile(path: string, base: BaseDir) {
