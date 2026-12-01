@@ -70,6 +70,51 @@ describe('purgeCloudBookData', () => {
     expect(payload.notes[0].deletedAt).toBeTypeOf('number');
   });
 
+  test('empties section notebooks, and leaves other books and deleted items alone', async () => {
+    setSettings({ readestCloud: { enabled: true } } as Partial<SystemSettings>);
+    const syncClient = makeSyncClient();
+    const row = (id: string, fields: Record<string, unknown> = {}) => ({
+      id,
+      book_hash: 'book-1',
+      type: 'notebook-item',
+      cfi: '',
+      note: '{"v":1,"text":"private"}',
+      created_at: '2026-12-01T00:00:00.000Z',
+      updated_at: '2026-12-01T00:00:00.000Z',
+      deleted_at: null,
+      ...fields,
+    });
+    syncClient.pullChanges.mockResolvedValueOnce({ configs: [] }).mockResolvedValueOnce({
+      notes: [
+        row('nb-1'),
+        // One that another version of the app gave a meta hash.
+        row('nb-2', { meta_hash: 'm1' }),
+        row('nb-gone', { note: '', deleted_at: '2026-12-01T00:00:00.000Z' }),
+        row('nb-other', { book_hash: 'book-2' }),
+        row('n1', { type: 'annotation', cfi: 'epubcfi(/6/4)', note: 'a note', meta_hash: 'm1' }),
+      ],
+    });
+
+    await purgeCloudBookData('book-1', syncClient);
+
+    const { notes } = syncClient.pushChanges.mock.calls[0]![0];
+    expect(notes.map((note: { id: string }) => note.id)).toEqual(['nb-1', 'nb-2', 'n1']);
+    for (const note of notes.slice(0, 2)) {
+      expect(note).toEqual({
+        bookHash: 'book-1',
+        id: note.id,
+        type: 'notebook-item',
+        cfi: '',
+        note: '',
+        createdAt: Date.UTC(2026, 11, 1),
+        updatedAt: note.deletedAt,
+        deletedAt: expect.any(Number),
+      });
+    }
+    expect(notes[2]).toMatchObject({ note: 'a note', metaHash: 'm1' });
+    expect(JSON.stringify(notes)).not.toContain('private');
+  });
+
   test('fails fast when Readest Cloud is enabled and the server is unreachable', async () => {
     const syncClient = makeSyncClient();
     syncClient.pullChanges.mockRejectedValue(new Error('Failed to pull changes'));

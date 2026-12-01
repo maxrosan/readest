@@ -44,6 +44,7 @@ import { ClosableFile } from '@/utils/file';
 import { TxtToEpubConverter } from '@/utils/txt';
 import { svg2png } from '@/utils/svg';
 import { normalizeMetadataIsbn } from '@/utils/isbn';
+import { copyNotebooks, retireNotebooks } from './sectionNotebook/lifecycle';
 import { BookFileNotFoundError } from './errors';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import {
@@ -85,6 +86,22 @@ function hasVolatileIdentifiers(format: Book['format']) {
 function getStableBookHash(book: Book) {
   if (!hasVolatileIdentifiers(book.format) || !book.metadata) return undefined;
   return getStableMetadataHash(book.metadata);
+}
+
+/**
+ * The rows of `books` whose file was replaced by that of `book`, as an import
+ * tells: deleted versions of the same book.
+ */
+export function getReplacedBooks(book: Book, books: Book[]): Book[] {
+  const stableHash = getStableBookHash(book);
+  return books.filter(
+    (other) =>
+      !!other.deletedAt &&
+      other.hash !== book.hash &&
+      other.format === book.format &&
+      ((!!book.metaHash && other.metaHash === book.metaHash) ||
+        (!!stableHash && getStableBookHash(other) === stableHash)),
+  );
 }
 
 export function buildBookLookupIndex(books: Book[], osPlatform?: OsPlatform): BookLookupIndex {
@@ -1055,6 +1072,13 @@ export async function importBook(
       await fs.writeFile(getConfigFilename(book), 'Books', serializeRawConfig(config));
     }
 
+    const cleanupDirectories = new Set((mergeResult?.duplicates ?? []).map(getDir));
+    if (metaHashMatch && oldBookDir) cleanupDirectories.add(oldBookDir);
+    cleanupDirectories.delete(getDir(book));
+    if (cleanupDirectories.size) {
+      await copyNotebooks(fs, [...cleanupDirectories], getDir(book));
+    }
+
     // Past this point the target book/config is authoritative. A later cleanup
     // failure must leave the library pointing at the new hash, not roll it back
     // to a directory whose retirement may already have started.
@@ -1076,21 +1100,17 @@ export async function importBook(
     // The target config and its paired audio are durable. Duplicate and old
     // hash directories can now be retired without leaving a surviving config
     // pointing at files that were just deleted.
-    const cleanupDirectories = new Set<string>();
     for (const duplicate of mergeResult?.duplicates ?? []) {
       // Stamp updatedAt too, or the retirement loses row-level LWW at peers.
       duplicate.deletedAt = duplicate.updatedAt = Date.now();
-      cleanupDirectories.add(getDir(duplicate));
     }
-    if (metaHashMatch && oldBookDir && oldBookDir !== getDir(book)) {
-      cleanupDirectories.add(oldBookDir);
-    }
-    cleanupDirectories.delete(getDir(book));
     for (const directory of cleanupDirectories) {
       try {
-        if (await fs.exists(directory, 'Books')) {
-          await fs.removeDir(directory, 'Books', true);
-        }
+        await retireNotebooks(fs, directory, getDir(book), async () => {
+          if (await fs.exists(directory, 'Books')) {
+            await fs.removeDir(directory, 'Books', true);
+          }
+        });
       } catch (error) {
         console.warn('Failed to clean up merged book directory:', directory, error);
       }

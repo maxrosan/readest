@@ -33,6 +33,7 @@ import { saveBookMetadataEdit } from '@/services/bookMetadataEdit';
 import { eventDispatcher } from '@/utils/event';
 import { transferManager } from '@/services/transferManager';
 import { purgeCloudBookData } from '@/services/purgeCloudBookData';
+import { withNotebooksRemoved } from '@/services/sectionNotebook/lifecycle';
 import { isReadestCloudStorageActive } from '@/services/sync/cloudSyncProvider';
 import { getFilename, getFolderImportGroupName, joinScannedPath } from '@/utils/path';
 import {
@@ -1257,16 +1258,21 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       try {
         // Purge also erases the book's synced progress and notes, or the next
         // open pulls them straight back (#6532). It runs first: if the network
-        // step fails, nothing irreversible has happened locally yet.
-        if (deleteAction === 'purge' && user) {
-          await purgeCloudBookData(book.hash);
-        }
+        // step fails, nothing irreversible has happened locally yet. Its
+        // notebooks can't be saved to from one step to the other.
+        const deleteLocally = async () => {
+          if (deleteAction !== 'purge') return appService?.deleteBook(book, 'local');
+          return withNotebooksRemoved(book.hash, async () => {
+            if (user) await purgeCloudBookData(book.hash);
+            await appService?.deleteBook(book, 'purge');
+          });
+        };
 
         // Handle local deletion immediately. Purge mirrors 'both' (tombstone +
         // queued cloud delete) but hands 'purge' to deleteBook, which also wipes
         // the entire Books/<hash>/ folder (config/nav/cover) — issue #4615.
         if (deleteAction === 'local' || deleteAction === 'both' || deleteAction === 'purge') {
-          await appService?.deleteBook(book, deleteAction === 'purge' ? 'purge' : 'local');
+          await deleteLocally();
           if (deleteAction === 'both' || deleteAction === 'purge') {
             // The tombstone also bumps `updatedAt`, so it outranks the row's
             // own older page-turn progress in the whole-row sync merge — see

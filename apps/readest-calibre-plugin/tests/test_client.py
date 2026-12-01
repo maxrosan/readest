@@ -226,6 +226,24 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(len(books), 1200)
         self.assertEqual(len(transport.requests), 2)
 
+    def test_pull_books_leaves_section_notebook_rows_alone(self):
+        # Section notebooks are book_notes rows: never books for calibre, and
+        # never part of what it sends back.
+        item = {'id': 'nb-1', 'type': 'notebook-item', 'book_hash': 'h1', 'note': '{"v":1}'}
+        transport = FakeTransport()
+        transport.queue(200, {'books': [{'book_hash': 'h1'}], 'notes': [item]})
+        transport.queue(200, {'books': [{'book_hash': 'h1'}], 'notes': [item]})
+        client = make_client(transport, tokens=valid_tokens())
+        books = client.pull_books()
+        client.push_books(books)
+
+        self.assertIn('type=books', transport.requests[0]['url'])
+        self.assertEqual(books, [{'book_hash': 'h1'}])
+        self.assertEqual(
+            json.loads(transport.requests[1]['body']),
+            {'books': [{'book_hash': 'h1'}], 'notes': [], 'configs': []},
+        )
+
     def test_push_books(self):
         transport = FakeTransport()
         transport.queue(200, {'books': [{'book_hash': 'h1'}]})

@@ -45,7 +45,7 @@ class TestAppService extends BaseAppService {
     writeFile: vi.fn(),
     copyFile: vi.fn(),
     removeFile: vi.fn(),
-    readDir: vi.fn(),
+    readDir: vi.fn(async () => []),
     createDir: vi.fn(),
     removeDir: vi.fn(),
     exists: vi.fn(),

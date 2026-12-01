@@ -44,6 +44,29 @@ describe('getOrphanedBookEntries edges (#5837)', () => {
     expect(entries).toEqual([{ base: 'Books', path: `${DELETED}\\book.epub`, size: 40 }]);
   });
 
+  it('keeps the notebooks of a deleted or unlisted book, and every copy of them', async () => {
+    const copies = ['notebooks.json', 'notebooks.json.bak', 'notebooks.damaged-1764600000000.json'];
+    const appService = makeBooksFs(
+      [DELETED, ORPHAN_A].flatMap((dir) => [
+        ...copies.map((name) => ({ path: `${dir}/${name}`, size: 10 })),
+        { path: `${dir}/book.epub`, size: 40 },
+        { path: `${dir}/notebooks.txt`, size: 5 },
+      ]),
+    );
+
+    const books = [makeBook(DELETED, 5000)];
+    const entries = await getOrphanedBookEntries(appService, books);
+    expect(entries.map(({ path }) => path)).toEqual([
+      `${DELETED}/book.epub`,
+      `${DELETED}/notebooks.txt`,
+      `${ORPHAN_A}/book.epub`,
+      `${ORPHAN_A}/notebooks.txt`,
+    ]);
+    // Asked to, it gives up all of a deleted book's data, as a purge does.
+    const all = await getOrphanedBookEntries(appService, books, true);
+    expect(all.filter(({ path }) => path.startsWith(`${DELETED}/`))).toHaveLength(5);
+  });
+
   it('only protects sidecars at the top of a soft-deleted book dir', async () => {
     // A nested file that happens to share a sidecar name is still a leftover.
     const appService = makeBooksFs([
