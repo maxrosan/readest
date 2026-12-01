@@ -1,0 +1,175 @@
+# Temporary service for the storage compatibility test (STO).
+# No ports, domains, Docker socket or server folders. The limits add up to
+# 992 MB and one CPU; init ends before the other containers start.
+# STO_SET picks a new set of volumes. Changing STO_RUN recreates the containers.
+x-safe: &safe
+  restart: "no"
+  pids_limit: 100
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  init:
+    <<: *safe
+    image: node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+    command: ["node", "/init.cjs"]
+    network_mode: none
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.25
+    configs:
+      - source: init
+        target: /init.cjs
+    volumes:
+      - ctl:/ctl
+      - meta:/meta
+
+  storage:
+    <<: *safe
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        . /ctl/keys.sh;
+        hostname >> /ctl/boots;
+        (while :; do grep '^anon ' /sys/fs/cgroup/memory.stat | cut -d' ' -f2 >> /ctl/memory; sleep 1; done) &
+        exec versitygw --port :7070 --region us-east-1 --iam-dir /meta/iam --quiet
+        posix --sidecar /meta/sidecar --fsync /data
+    environment:
+      STO_RUN: ${STO_RUN:-1}
+    networks: [inside]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.4
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    volumes:
+      - ctl:/ctl
+      - files:/data
+      - meta:/meta
+
+  # Starts after the tester copies the files and metadata to empty volumes.
+  restored:
+    <<: *safe
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        until [ -f /ctl/restored ]; do sleep 1; done;
+        . /ctl/keys.sh;
+        exec versitygw --port :7070 --region us-east-1 --iam-dir /meta/iam --quiet
+        posix --sidecar /meta/sidecar --fsync /data
+    environment:
+      STO_RUN: ${STO_RUN:-1}
+    networks: [inside]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.1
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    volumes:
+      - ctl:/ctl:ro
+      - copy-files:/data
+      - copy-meta:/meta
+
+  edge:
+    <<: *safe
+    image: nginx:1.30-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    # The tester reads this copy of the logs to look for signatures.
+    command: ["sh", "-c", "(nginx -t && nginx -g 'daemon off;') 2>&1 | tee /ctl/edge.log"]
+    environment:
+      STO_RUN: ${STO_RUN:-1}
+    networks: [inside]
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.1
+    depends_on: [storage, app]
+    configs:
+      - source: edge
+        target: /etc/nginx/conf.d/default.conf
+    volumes:
+      - ctl:/ctl
+
+  # Stands in for the web app and the gateway, which edge also sends requests
+  # to. It answers 404 to everything.
+  app:
+    <<: *safe
+    image: nginx:1.30-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    command:
+      - sh
+      - -c
+      - >-
+        echo 'server { listen 3000; listen 8000; return 404; }' > /etc/nginx/conf.d/default.conf;
+        exec nginx -g 'daemon off;'
+    environment:
+      STO_RUN: ${STO_RUN:-1}
+    networks:
+      inside:
+        aliases: [client, kong]
+    mem_limit: 32m
+    memswap_limit: 32m
+    cpus: 0.05
+
+  # Only the tester reaches the internet, to install the AWS SDK.
+  tester:
+    <<: *safe
+    image: node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+    working_dir: /work
+    command:
+      - sh
+      - -c
+      - >-
+        sha256sum /test.mjs /edge.conf;
+        apk add --no-cache attr > /dev/null &&
+        npm init -y > /dev/null &&
+        npm install --no-audit --no-fund --ignore-scripts
+        @aws-sdk/client-s3@3.1045.0 @aws-sdk/s3-request-presigner@3.1045.0 &&
+        if [ -f /ctl/state.json ]; then PHASE=2 node /test.mjs; else PHASE=1 node /test.mjs; fi;
+        echo "EXIT STO finished";
+        sleep 86400
+    environment:
+      STO_RUN: ${STO_RUN:-1}
+      STO_MODULES: /work/package.json
+      NODE_OPTIONS: --max-old-space-size=384
+    networks: [inside, default]
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.35
+    depends_on: [edge, restored]
+    configs:
+      - source: test
+        target: /test.mjs
+      - source: edge
+        target: /edge.conf
+    volumes:
+      - ctl:/ctl
+      - files:/data:ro
+      - meta:/meta:ro
+      - copy-files:/copy-data
+      - copy-meta:/copy-meta
+
+networks:
+  inside:
+    internal: true
+
+volumes:
+  ctl:
+    name: readest-sto-${STO_SET:-a}-ctl
+  files:
+    name: readest-sto-${STO_SET:-a}-files
+  meta:
+    name: readest-sto-${STO_SET:-a}-meta
+  copy-files:
+    name: readest-sto-${STO_SET:-a}-copy-files
+  copy-meta:
+    name: readest-sto-${STO_SET:-a}-copy-meta
+
+configs:
+  init:
+    file: ./storage-init.cjs
+  edge:
+    file: ../edge/default.conf
+  test:
+    file: ./storage.mjs

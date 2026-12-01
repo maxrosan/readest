@@ -1,0 +1,172 @@
+# Temporary service for the account test (CON). No ports, domains, named
+# volumes, Docker socket or server folders. The limits add up to 1168 MB and
+# one CPU. Changing CON_RUN recreates the containers with an empty database.
+# Use secrets made only for this test. db, auth and kong match ../compose.yaml,
+# except for limits, in-memory data and sending their logs to the collector.
+x-safe: &safe
+  restart: "no"
+  pids_limit: 200
+
+services:
+  collector:
+    <<: *safe
+    image: node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+    command: ["node", "/collector.cjs"]
+    environment:
+      CON_RUN: ${CON_RUN:?}
+    networks: [inside]
+    mem_limit: 48m
+    memswap_limit: 48m
+    cpus: 0.05
+    configs:
+      - source: collector
+        target: /collector.cjs
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:9002/"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  db:
+    <<: *safe
+    image: supabase/postgres:15.8.1.085@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >-
+        { echo db;
+        exec docker-entrypoint.sh postgres -c config_file=/etc/postgresql/postgresql.conf
+        -c log_min_messages=fatal; } > >(cat > /dev/tcp/collector/9001) 2>&1
+    environment:
+      CON_RUN: ${CON_RUN:?}
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: "5432"
+      POSTGRES_PORT: "5432"
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      PGDATABASE: postgres
+      POSTGRES_DB: postgres
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_EXP: "3600"
+    networks: [inside]
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.3
+    depends_on:
+      collector:
+        condition: service_healthy
+    tmpfs:
+      - /var/lib/postgresql/data:size=256m
+    configs:
+      - source: roles
+        target: /docker-entrypoint-initdb.d/init-scripts/99-roles.sql
+      - source: jwt
+        target: /docker-entrypoint-initdb.d/init-scripts/99-jwt.sql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  auth:
+    <<: *safe
+    image: supabase/gotrue:v2.185.0@sha256:de22ff0811f3e4f7e6d3ba226f75ed8d82310df577bbd61e16fbfd7a50a8c9ce
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["(echo auth; auth 2>&1) | nc collector 9001"]
+    environment:
+      CON_RUN: ${CON_RUN:?}
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: ${PUBLIC_URL:?}
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD:?}@db:5432/postgres
+      GOTRUE_SITE_URL: ${PUBLIC_URL:?}
+      GOTRUE_URI_ALLOW_LIST: ${PUBLIC_URL:?}/**
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_SECRET: ${JWT_SECRET:?}
+    networks: [inside]
+    mem_limit: 96m
+    memswap_limit: 96m
+    cpus: 0.15
+    depends_on:
+      db:
+        condition: service_healthy
+
+  kong:
+    <<: *safe
+    image: kong:2.8.1@sha256:1b53405d8680a09d6f44494b7990bf7da2ea43f84a258c59717d4539abf09f6d
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >-
+        eval "echo \"$$(cat ~/temp.yml)\"" > ~/kong.yml &&
+        { echo kong; exec /docker-entrypoint.sh kong docker-start; }
+        > >(cat > /dev/tcp/collector/9001) 2>&1
+    environment:
+      CON_RUN: ${CON_RUN:?}
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /home/kong/kong.yml
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_PLUGINS: request-transformer,cors,key-auth,acl,basic-auth
+      KONG_NGINX_WORKER_PROCESSES: "1"
+      SUPABASE_ANON_KEY: ${ANON_KEY:?}
+      SUPABASE_SERVICE_KEY: ${SERVICE_ROLE_KEY:?}
+    networks: [inside]
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 0.3
+    depends_on: [auth]
+    configs:
+      - source: kong
+        target: /home/kong/temp.yml
+
+  # Only the tester reaches the internet, to install bash and `script`.
+  tester:
+    <<: *safe
+    image: node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+    command:
+      - sh
+      - -c
+      - >-
+        sha256sum /account.mjs /test.mjs;
+        apk add --no-cache bash util-linux-misc > /dev/null && node /test.mjs;
+        echo "EXIT CON finished";
+        sleep 86400
+    environment:
+      CON_RUN: ${CON_RUN:?}
+      SUPABASE_URL: http://kong:8000
+      SUPABASE_ADMIN_KEY: ${SERVICE_ROLE_KEY:?}
+      ANON_KEY: ${ANON_KEY:?}
+    networks: [inside, default]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.2
+    depends_on: [kong]
+    configs:
+      - source: account
+        target: /account.mjs
+      - source: test
+        target: /test.mjs
+
+networks:
+  inside:
+    internal: true
+
+configs:
+  collector:
+    file: ./log-collector.cjs
+  roles:
+    file: ../../volumes/db/roles.sql
+  jwt:
+    file: ../../volumes/db/jwt.sql
+  kong:
+    file: ../../volumes/api/kong.yml
+  account:
+    file: ../account.mjs
+  test:
+    file: ./account-test.mjs

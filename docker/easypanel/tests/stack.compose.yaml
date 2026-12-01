@@ -1,0 +1,248 @@
+# Changes to ../compose.yaml for the full stack test (STK). render.mjs merges
+# both files, so the test uses the real services. Paths start at ../.
+# No ports, domains, Docker socket or server folders. The limits add up to
+# 2016 MB and two CPUs: 1792 MB for the stack, as in ../compose.yaml, and 224 MB
+# for the tester. The probe and prepare containers end before the rest starts.
+#
+# STK_SET    test files, such as passwords, logs and measurements
+# STK_DATA   database and files. A new value is the same as losing the volumes.
+# STK_RUN    a new value recreates every service
+# STK_PHASE  1: new stack, 2: new app version, 3: every container recreated
+# STK_SIGNUP_CLOSED  "false" opens sign-up, to show that the test notices it
+x-safe: &safe
+  restart: "no"
+  pids_limit: 300
+  depends_on:
+    prepare:
+      condition: service_completed_successfully
+
+x-run: &run
+  STK_RUN: ${STK_RUN:?}
+
+services:
+  # A static busybox runs in every image, including the ones without a shell.
+  probe:
+    image: busybox:1.37-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478
+    restart: "no"
+    network_mode: none
+    mem_limit: 32m
+    memswap_limit: 32m
+    cpus: 0.25
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /ctl/logs /ctl/memory /ctl/boots &&
+        chmod 777 /ctl/logs /ctl/memory /ctl/boots &&
+        { [ -x /ctl/busybox ] || cp /bin/busybox /ctl/busybox; }
+    volumes:
+      - ctl:/ctl
+
+  # Downloads the database scripts, which are too long to paste.
+  prepare:
+    image: node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+    restart: "no"
+    networks: [default]
+    mem_limit: 96m
+    memswap_limit: 96m
+    cpus: 0.25
+    command: ["node", "/prepare.cjs"]
+    depends_on:
+      probe:
+        condition: service_completed_successfully
+    configs:
+      - source: prepare
+        target: /prepare.cjs
+    volumes:
+      - ctl:/ctl
+
+  edge:
+    <<: *safe
+    entrypoint: ["/ctl/busybox", "sh", "/run.sh", "edge", "/docker-entrypoint.sh"]
+    command: ["nginx", "-g", "daemon off;"]
+    environment: *run
+    cpus: 0.1
+    configs:
+      - source: run
+        target: /run.sh
+      - source: edge
+        target: /etc/nginx/conf.d/default.conf
+    volumes: !override
+      - ctl:/ctl
+
+  client:
+    <<: *safe
+    # Phase 2 changes it, to test an update.
+    image: ghcr.io/readest/readest@${READEST_IMAGE_DIGEST:?}
+    entrypoint: ["/ctl/busybox", "sh", "/run.sh", "client", "node", "apps/readest-app/server.js"]
+    environment: *run
+    cpus: 0.5
+    configs:
+      - source: run
+        target: /run.sh
+    volumes: !override
+      - ctl:/ctl
+
+  kong:
+    <<: *safe
+    entrypoint:
+      - /ctl/busybox
+      - sh
+      - /run.sh
+      - kong
+      - bash
+      - -c
+      - eval "echo \"$$(cat ~/temp.yml)\"" > ~/kong.yml && exec /docker-entrypoint.sh kong docker-start
+    environment: *run
+    cpus: 0.25
+    configs:
+      - source: run
+        target: /run.sh
+      - source: kong
+        target: /home/kong/temp.yml
+    volumes: !override
+      - ctl:/ctl
+
+  auth:
+    <<: *safe
+    entrypoint: ["/ctl/busybox", "sh", "/run.sh", "auth", "auth"]
+    environment:
+      <<: *run
+      GOTRUE_DISABLE_SIGNUP: ${STK_SIGNUP_CLOSED:-true}
+    cpus: 0.1
+    configs:
+      - source: run
+        target: /run.sh
+    volumes:
+      - ctl:/ctl
+
+  rest:
+    <<: *safe
+    entrypoint: ["/ctl/busybox", "sh", "/run.sh", "rest"]
+    environment: *run
+    cpus: 0.1
+    configs:
+      - source: run
+        target: /run.sh
+    volumes:
+      - ctl:/ctl
+
+  db:
+    <<: *safe
+    # Puts the scripts where ../compose.yaml mounts them, then runs its command.
+    entrypoint:
+      - /ctl/busybox
+      - sh
+      - /run.sh
+      - db
+      - bash
+      - -c
+      - >-
+        set -e;
+        init=/docker-entrypoint-initdb.d;
+        cp /ctl/db/roles.sql $$init/init-scripts/99-roles.sql;
+        cp /ctl/db/jwt.sql $$init/init-scripts/99-jwt.sql;
+        cp /ctl/db/init/schema.sql $$init/init-scripts/100-schema.sql;
+        cp -r /ctl/db/migrations /readest-migrations;
+        install -m 755 /ctl/db/apply-migrations.sh $$init/zz-readest-migrations.sh;
+        exec docker-entrypoint.sh "$$@"
+      - db
+    environment: *run
+    cpus: 0.35
+    configs:
+      - source: run
+        target: /run.sh
+    volumes: !override
+      - ctl:/ctl
+      - db-data:/var/lib/postgresql/data
+      - db-config:/etc/postgresql-custom
+
+  storage:
+    <<: *safe
+    entrypoint: ["/ctl/busybox", "sh", "/run.sh", "storage", "/bin/sh", "/start.sh"]
+    environment: *run
+    cpus: 0.25
+    configs:
+      - source: run
+        target: /run.sh
+      - source: storage-start
+        target: /start.sh
+    volumes: !override
+      - ctl:/ctl
+      - files:/data
+      - files-meta:/meta
+
+  storage-setup:
+    <<: *safe
+    environment: *run
+    cpus: 0.1
+    configs:
+      - source: storage-setup
+        target: /setup.sh
+    volumes: !reset []
+
+  # Reaches the internet only to install curl.
+  tester:
+    <<: *safe
+    image: node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+    command:
+      - sh
+      - -c
+      - >-
+        sha256sum /test.mjs;
+        apk add --no-cache curl > /dev/null && node /test.mjs;
+        echo "EXIT STK finished";
+        sleep 86400
+    networks: [default, backend]
+    depends_on:
+      edge:
+        condition: service_started
+    environment:
+      <<: *run
+      STK_PHASE: ${STK_PHASE:?}
+      PUBLIC_URL: ${PUBLIC_URL:?}
+      ANON_KEY: ${ANON_KEY:?}
+      SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      JWT_SECRET: ${JWT_SECRET:?}
+      STORAGE_ROOT_ACCESS_KEY: ${STORAGE_ROOT_ACCESS_KEY:?}
+      STORAGE_ROOT_SECRET_KEY: ${STORAGE_ROOT_SECRET_KEY:?}
+      STORAGE_APP_ACCESS_KEY: ${STORAGE_APP_ACCESS_KEY:?}
+      STORAGE_APP_SECRET_KEY: ${STORAGE_APP_SECRET_KEY:?}
+      NODE_OPTIONS: --max-old-space-size=128
+    mem_limit: 224m
+    memswap_limit: 224m
+    cpus: 0.25
+    configs:
+      - source: test
+        target: /test.mjs
+    volumes:
+      - ctl:/ctl
+
+volumes:
+  ctl:
+    name: readest-stk-${STK_SET:?}-ctl
+  db-data:
+    name: readest-stk-${STK_DATA:?}-db-data
+  db-config:
+    name: readest-stk-${STK_DATA:?}-db-config
+  files:
+    name: readest-stk-${STK_DATA:?}-files
+  files-meta:
+    name: readest-stk-${STK_DATA:?}-files-meta
+
+configs:
+  run:
+    file: ./tests/stack-run.sh
+  prepare:
+    file: ./tests/stack-prepare.cjs
+  test:
+    file: ./tests/stack.mjs
+  edge:
+    file: ./edge/default.conf
+  kong:
+    file: ../volumes/api/kong.yml
+  storage-start:
+    file: ./storage/start.sh
+  storage-setup:
+    file: ./storage/setup.sh

@@ -1,0 +1,212 @@
+# Private Readest Cloud for EasyPanel. Point the domain at `edge` on port 80:
+# it is the only public service, so nothing here publishes a port.
+# Every setting is required and comes from .env (see .env.example).
+# The memory limits come from STK measurements. They add up to 1792 MB, which
+# leaves room for the backup service within 2 GB. None can use swap.
+name: readest-cloud
+
+services:
+  edge:
+    image: nginx:1.30-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    restart: unless-stopped
+    mem_limit: 64m
+    memswap_limit: 64m
+    networks: [default, backend]
+    depends_on: [client, kong, storage]
+    volumes:
+      - ./edge/default.conf:/etc/nginx/conf.d/default.conf:ro
+
+  client:
+    # The official image of commit 5d820e426, tested by STK. The fork needs its
+    # own image once it changes the app. Tags can move, so only the digest is used.
+    image: ghcr.io/readest/readest@sha256:b3309152596ed33dd4d9a1ab51c9b54b8ba8f2e7836d5cc3abc89d21453cc7a4
+    restart: unless-stopped
+    mem_limit: 448m
+    memswap_limit: 448m
+    networks: [default, backend]
+    depends_on:
+      kong:
+        condition: service_started
+      storage-setup:
+        condition: service_completed_successfully
+    volumes:
+      - ./account.mjs:/account.mjs:ro
+    environment:
+      SUPABASE_URL: http://kong:8000
+      SUPABASE_PUBLIC_URL: ${PUBLIC_URL:?set the public HTTPS address}
+      SUPABASE_ANON_KEY: ${ANON_KEY:?generate it}
+      SUPABASE_ADMIN_KEY: ${SERVICE_ROLE_KEY:?generate it}
+      API_BASE_URL: ${PUBLIC_URL:?set the public HTTPS address}
+      OBJECT_STORAGE_TYPE: s3
+      S3_ENDPOINT: http://storage:7070
+      S3_PUBLIC_ENDPOINT: ${PUBLIC_URL:?set the public HTTPS address}
+      S3_REGION: us-east-1
+      S3_BUCKET_NAME: readest-files
+      S3_ACCESS_KEY_ID: ${STORAGE_APP_ACCESS_KEY:?generate it}
+      S3_SECRET_ACCESS_KEY: ${STORAGE_APP_SECRET_KEY:?generate it}
+      SELF_HOSTED: "true"
+      READEST_TRUSTED_PRIVATE_HOSTS: ""
+      # Self-hosted servers don't add up past uploads, so this caps each file,
+      # not the account.
+      STORAGE_FIXED_QUOTA: "1073741824"
+      TRANSLATION_FIXED_QUOTA: "50000"
+
+  kong:
+    image: kong:2.8.1@sha256:1b53405d8680a09d6f44494b7990bf7da2ea43f84a258c59717d4539abf09f6d
+    restart: unless-stopped
+    mem_limit: 448m
+    memswap_limit: 448m
+    networks: [backend]
+    depends_on: [auth, rest]
+    volumes:
+      - ../volumes/api/kong.yml:/home/kong/temp.yml:ro
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /home/kong/kong.yml
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_PLUGINS: request-transformer,cors,key-auth,acl,basic-auth
+      SUPABASE_ANON_KEY: ${ANON_KEY:?generate it}
+      SUPABASE_SERVICE_KEY: ${SERVICE_ROLE_KEY:?generate it}
+    entrypoint: bash -c 'eval "echo \"$$(cat ~/temp.yml)\"" > ~/kong.yml && /docker-entrypoint.sh kong docker-start'
+
+  auth:
+    image: supabase/gotrue:v2.185.0@sha256:de22ff0811f3e4f7e6d3ba226f75ed8d82310df577bbd61e16fbfd7a50a8c9ce
+    restart: unless-stopped
+    mem_limit: 64m
+    memswap_limit: 64m
+    networks: [backend]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: ${PUBLIC_URL:?set the public HTTPS address}
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD:?generate it}@db:5432/postgres
+      GOTRUE_SITE_URL: ${PUBLIC_URL:?set the public HTTPS address}
+      GOTRUE_URI_ALLOW_LIST: ${PUBLIC_URL:?set the public HTTPS address}/**
+      # Written here, not in .env, so sign-up is closed from the first start.
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      # Despite its name, this also turns on email sign-in.
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      # There is no SMTP server to send confirmation emails.
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_SECRET: ${JWT_SECRET:?generate it}
+
+  rest:
+    image: postgrest/postgrest:v14.3@sha256:7c5840727ad683b0fdbfb9810930665b34f8b44884a4dc740aa8844748a2b85e
+    restart: unless-stopped
+    mem_limit: 96m
+    memswap_limit: 96m
+    networks: [backend]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD:?generate it}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public,graphql_public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${JWT_SECRET:?generate it}
+      PGRST_DB_USE_LEGACY_GUCS: "false"
+      PGRST_APP_SETTINGS_JWT_SECRET: ${JWT_SECRET:?generate it}
+      PGRST_APP_SETTINGS_JWT_EXP: "3600"
+    command: ["postgrest"]
+
+  db:
+    image: supabase/postgres:15.8.1.085@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b
+    restart: unless-stopped
+    mem_limit: 448m
+    memswap_limit: 448m
+    networks: [backend]
+    volumes:
+      - ../volumes/db/roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+      - ../volumes/db/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:ro
+      - ../volumes/db/init/schema.sql:/docker-entrypoint-initdb.d/init-scripts/100-schema.sql:ro
+      - ../volumes/db/migrations:/readest-migrations:ro
+      # Runs by itself only on an empty database. Updates run it by hand.
+      - ../volumes/db/apply-migrations.sh:/docker-entrypoint-initdb.d/zz-readest-migrations.sh:ro
+      - db-data:/var/lib/postgresql/data
+      - db-config:/etc/postgresql-custom
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: "5432"
+      POSTGRES_PORT: "5432"
+      PGPASSWORD: ${POSTGRES_PASSWORD:?generate it}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?generate it}
+      PGDATABASE: postgres
+      POSTGRES_DB: postgres
+      JWT_SECRET: ${JWT_SECRET:?generate it}
+      JWT_EXP: "3600"
+      # Migration 034 uses a column that the sign-in service only creates later,
+      # so functions are checked when first called. Without this, the first
+      # start stops there, and the next one skips the remaining migrations.
+      PGOPTIONS: -c check_function_bodies=off
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - log_min_messages=fatal
+    healthcheck:
+      # Over TCP, which Postgres only opens once the first setup is done.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  storage:
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    restart: unless-stopped
+    mem_limit: 192m
+    memswap_limit: 192m
+    networks: [backend]
+    entrypoint: ["/bin/sh", "/start.sh"]
+    volumes:
+      - ./storage/start.sh:/start.sh:ro
+      - files:/data
+      - files-meta:/meta
+    environment:
+      ROOT_ACCESS_KEY_ID: ${STORAGE_ROOT_ACCESS_KEY:?generate it}
+      ROOT_SECRET_ACCESS_KEY: ${STORAGE_ROOT_SECRET_KEY:?generate it}
+      STORAGE_APP_ACCESS_KEY: ${STORAGE_APP_ACCESS_KEY:?generate it}
+      STORAGE_APP_SECRET_KEY: ${STORAGE_APP_SECRET_KEY:?generate it}
+
+  # Creates the bucket and limits the app key to it, then stops.
+  storage-setup:
+    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    restart: "no"
+    mem_limit: 32m
+    memswap_limit: 32m
+    networks: [backend]
+    depends_on: [storage]
+    entrypoint: ["/bin/sh", "/setup.sh"]
+    volumes:
+      - ./storage/setup.sh:/setup.sh:ro
+    environment:
+      STORAGE_ROOT_ACCESS_KEY: ${STORAGE_ROOT_ACCESS_KEY:?generate it}
+      STORAGE_ROOT_SECRET_KEY: ${STORAGE_ROOT_SECRET_KEY:?generate it}
+      STORAGE_APP_ACCESS_KEY: ${STORAGE_APP_ACCESS_KEY:?generate it}
+
+networks:
+  # Only edge and client use it: edge for the domain, client to fetch books.
+  default:
+  backend:
+    internal: true
+
+# Fixed names keep the data when the service or project is renamed. Never run
+# `docker compose down -v`: it deletes all of them.
+volumes:
+  db-data:
+    name: readest-db-data
+  db-config:
+    name: readest-db-config
+  files:
+    name: readest-files
+  files-meta:
+    name: readest-files-meta
