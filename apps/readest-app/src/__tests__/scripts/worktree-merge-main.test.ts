@@ -68,7 +68,9 @@ const isAncestor = (cwd: string, commit: string) => {
   }
 };
 
-describe('mergeMainIntoPr', () => {
+// Each test starts more than 20 git processes. On Windows, with the whole suite
+// running, that can take longer than the default 5 seconds.
+describe('mergeMainIntoPr', { timeout: 30_000 }, () => {
   it('keeps the PR commits and adds main, so a push is a fast-forward', () => {
     const { cwd, prHead, main } = divergedRepo('pr.txt:feature', 'main.txt:upstream');
     expect(mergeMainIntoPr(cwd)).toBe(true);
