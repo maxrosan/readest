@@ -60,6 +60,8 @@ describe('EasyPanel compose', () => {
   test('has every service', () => {
     expect([...services.keys()].sort()).toEqual([
       'auth',
+      'backup',
+      'backup-setup',
       'client',
       'db',
       'edge',
@@ -85,11 +87,45 @@ describe('EasyPanel compose', () => {
   });
 
   test('pins every external image to a version and digest', () => {
-    const external = [...services].filter(([name]) => name !== 'client');
+    const external = [...services].filter(([name]) => !['backup', 'client'].includes(name));
     const loose = external
       .map(([name, block]) => `${name}: ${imageOf(block)}`)
       .filter((image) => !/: [\w./-]+:(?!latest@)[\w.-]+@sha256:[0-9a-f]{64}$/.test(image));
     expect(loose).toEqual([]);
+  });
+
+  test('builds backups from pinned images and the same database version', () => {
+    const images = [...read('docker/easypanel/backup/Dockerfile').matchAll(/^FROM (\S+)/gm)];
+    expect(images).toHaveLength(3);
+    for (const [, image] of images) expect(image).toMatch(/:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    expect(images[2]?.[1]).toBe(imageOf(service('db')));
+    expect(imageOf(service('backup-setup'))).toBe(imageOf(service('db')));
+  });
+
+  test('only lets backups read the data', () => {
+    const mounts = [...service('backup').matchAll(/^ {6}- ([\w-]+:\S+)$/gm)].map(([, m]) => m);
+    expect(mounts.sort()).toEqual([
+      'backup-config:/config',
+      'control:/control',
+      'db-config:/data/db-config:ro',
+      'files-meta:/data/files-meta:ro',
+      'files:/data/files:ro',
+    ]);
+    expect(service('backup')).toMatch(/^ {6}PGUSER: readest_backup$/m);
+    expect(service('edge')).toMatch(/^ {6}- control:\/control:ro$/m);
+    expect(read('docker/easypanel/backup/setup-db.sh')).toMatch(/ NOSUPERUSER /);
+    const hba = read('docker/easypanel/backup/pg_hba.conf');
+    expect(hba.match(/^.*replication.*$/gm)).toEqual([
+      'host  replication  readest_backup  samenet  scram-sha-256',
+    ]);
+  });
+
+  test('never restores to the real volumes', () => {
+    const volumes = entriesOf(read('docker/easypanel/restore.compose.yaml'), 'volumes');
+    expect(volumes.size).toBe(5);
+    for (const [, block] of volumes) {
+      expect(block).toMatch(/^ {4}name: readest-restore-\$\{RESTORE_NAME:\?[^}]+\}-[\w-]+$/m);
+    }
   });
 
   test('uses the same Supabase versions as the upstream compose file', () => {
@@ -110,6 +146,8 @@ describe('EasyPanel compose', () => {
       (block) => block.match(/^ {4}name: *(\S+)/m)?.[1],
     );
     expect(names.sort()).toEqual([
+      'readest-backup-config',
+      'readest-control',
       'readest-db-config',
       'readest-db-data',
       'readest-files',
@@ -138,7 +176,8 @@ describe('EasyPanel compose', () => {
   test('keeps internal services off networks with internet access', () => {
     const backend = entriesOf(compose, 'networks').get('backend') ?? '';
     expect(backend).toMatch(/^ {4}internal: true$/m);
-    for (const name of ['db', 'kong', 'auth', 'rest', 'storage', 'storage-setup']) {
+    const internal = ['db', 'kong', 'auth', 'rest', 'storage', 'storage-setup', 'backup-setup'];
+    for (const name of internal) {
       expect(service(name), name).toMatch(/^ {4}networks: \[backend\]$/m);
     }
   });
@@ -156,7 +195,9 @@ describe('EasyPanel compose', () => {
     expect(servicesWith('${STORAGE_ROOT_SECRET_KEY')).toEqual(['storage', 'storage-setup']);
     expect(servicesWith('${STORAGE_APP_SECRET_KEY')).toEqual(['client', 'storage']);
     expect(servicesWith('${SERVICE_ROLE_KEY')).toEqual(['client', 'kong']);
-    expect(servicesWith('${POSTGRES_PASSWORD')).toEqual(['auth', 'db', 'rest']);
+    expect(servicesWith('${POSTGRES_PASSWORD')).toEqual(['auth', 'backup-setup', 'db', 'rest']);
+    expect(servicesWith('${BACKUP_DB_PASSWORD')).toEqual(['backup', 'backup-setup']);
+    expect(servicesWith('${RESTIC_PASSWORD')).toEqual(['backup']);
     expect(servicesWith('${JWT_SECRET')).toEqual(['auth', 'db', 'rest']);
   });
 
@@ -209,6 +250,15 @@ describe('EasyPanel storage', () => {
 });
 
 describe('EasyPanel edge routes', () => {
+  test('pauses every public route during a backup, but not the request count', () => {
+    const [count, site] = nginx.split(/^server \{$/m).slice(1);
+    expect(count).toMatch(/^ {4}listen 8080;$/m);
+    expect(count).toContain('stub_status;');
+    expect(count).not.toContain('proxy_pass');
+    expect(site).toMatch(/^ {4}listen 80;$/m);
+    expect(site).toMatch(/^ {4}if \(-f \/control\/paused\) \{\s+return 503;\s+\}$/m);
+  });
+
   const files = nginxBlock('location ^~ /readest-files/');
 
   test('blocks sign-in administration before the other sign-in routes', () => {
@@ -274,8 +324,9 @@ describe('EasyPanel edge routes', () => {
     expect(format).toContain('$uri');
     expect(format).not.toMatch(/\$(request|request_uri|args|query_string|http_referer|arg_\w+)\b/);
     // Set in `server`: at the http level, the image's own log stays on too.
-    const server = nginxBlock('server');
+    const server = nginx.slice(nginx.indexOf('listen 80;'));
     expect([...nginx.matchAll(/access_log [^;]+;/g)].map(([line]) => line)).toEqual([
+      'access_log off;',
       'access_log /dev/stdout no_query;',
     ]);
     expect(server).toContain('access_log /dev/stdout no_query;');
@@ -346,12 +397,15 @@ describe('EasyPanel stack test', () => {
     const names = (yaml: string) => [...entriesOf(yaml, 'volumes').keys()];
     expect(names(stack)).toEqual(expect.arrayContaining(names(compose)));
     for (const [, block] of entriesOf(stack, 'volumes')) {
+      // Not used there
+      if (block.includes('!reset null')) continue;
       expect(block).toMatch(/^ {4}name: readest-stk-\$\{STK_(SET|DATA):\?\}-[\w-]+$/m);
     }
   });
 
   test('uses the real memory limits', () => {
     for (const [name, block] of entriesOf(stack, 'services')) {
+      if (block.includes('!reset null')) continue;
       if (services.has(name)) expect(block, name).not.toContain('mem_limit');
       else expect(block, name).toMatch(/^ {4}mem_limit: (\d+m)\n {4}memswap_limit: \1$/m);
     }

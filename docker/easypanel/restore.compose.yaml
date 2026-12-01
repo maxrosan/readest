@@ -1,0 +1,32 @@
+# Restores the latest valid backup to new, empty volumes, away from the running
+# service. It only gets what it needs to open the backup. RESTORE_NAME is part
+# of the volume names, so the real ones can't be used. In its terminal:
+#   bash /backup.sh restore
+services:
+  restore:
+    build: ./backup
+    restart: "no"
+    entrypoint: ["sleep", "86400"]
+    mem_limit: 256m
+    memswap_limit: 256m
+    environment:
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:?use the one from the server being restored}
+    volumes:
+      # Run `setup` here too if the original server and this volume were lost.
+      - config:/config
+      - db-data:/restore/db-data
+      - db-config:/restore/db-config
+      - files:/restore/files
+      - files-meta:/restore/files-meta
+
+volumes:
+  config:
+    name: readest-restore-${RESTORE_NAME:?choose a new name}-config
+  db-data:
+    name: readest-restore-${RESTORE_NAME:?choose a new name}-db-data
+  db-config:
+    name: readest-restore-${RESTORE_NAME:?choose a new name}-db-config
+  files:
+    name: readest-restore-${RESTORE_NAME:?choose a new name}-files
+  files-meta:
+    name: readest-restore-${RESTORE_NAME:?choose a new name}-files-meta

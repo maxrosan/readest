@@ -56,6 +56,9 @@ services:
     volumes:
       - ctl:/ctl
 
+  backup: !reset null
+  backup-setup: !reset null
+
   edge:
     <<: *safe
     entrypoint: ["/ctl/busybox", "sh", "/run.sh", "edge", "/docker-entrypoint.sh"]
@@ -152,6 +155,8 @@ services:
     configs:
       - source: run
         target: /run.sh
+      - source: pg-hba
+        target: /etc/postgresql-readest/pg_hba.conf
     volumes: !override
       - ctl:/ctl
       - db-data:/var/lib/postgresql/data
@@ -230,10 +235,14 @@ volumes:
     name: readest-stk-${STK_DATA:?}-files
   files-meta:
     name: readest-stk-${STK_DATA:?}-files-meta
+  control: !reset null
+  backup-config: !reset null
 
 configs:
   run:
     file: ./tests/stack-run.sh
+  pg-hba:
+    file: ./backup/pg_hba.conf
   prepare:
     file: ./tests/stack-prepare.cjs
   test:

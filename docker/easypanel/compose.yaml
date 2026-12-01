@@ -1,8 +1,8 @@
 # Private Readest Cloud for EasyPanel. Point the domain at `edge` on port 80:
 # it is the only public service, so nothing here publishes a port.
 # Every setting is required and comes from .env (see .env.example).
-# The memory limits come from STK measurements. They add up to 1792 MB, which
-# leaves room for the backup service within 2 GB. None can use swap.
+# The memory limits add up to 2 GB, and none can use swap. They come from STK
+# measurements, except for the two backup services.
 name: readest-cloud
 
 services:
@@ -15,6 +15,7 @@ services:
     depends_on: [client, kong, storage]
     volumes:
       - ./edge/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - control:/control:ro
 
   client:
     # The official image of commit 5d820e426, tested by STK. The fork needs its
@@ -129,6 +130,7 @@ services:
       - ../volumes/db/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:ro
       - ../volumes/db/init/schema.sql:/docker-entrypoint-initdb.d/init-scripts/100-schema.sql:ro
       - ../volumes/db/migrations:/readest-migrations:ro
+      - ./backup/pg_hba.conf:/etc/postgresql-readest/pg_hba.conf:ro
       # Runs by itself only on an empty database. Updates run it by hand.
       - ../volumes/db/apply-migrations.sh:/docker-entrypoint-initdb.d/zz-readest-migrations.sh:ro
       - db-data:/var/lib/postgresql/data
@@ -151,6 +153,8 @@ services:
       - postgres
       - -c
       - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - hba_file=/etc/postgresql-readest/pg_hba.conf
       - -c
       - log_min_messages=fatal
     healthcheck:
@@ -193,8 +197,55 @@ services:
       STORAGE_ROOT_SECRET_KEY: ${STORAGE_ROOT_SECRET_KEY:?generate it}
       STORAGE_APP_ACCESS_KEY: ${STORAGE_APP_ACCESS_KEY:?generate it}
 
+  # Creates the database account used by backups, then stops.
+  backup-setup:
+    image: supabase/postgres:15.8.1.085@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b
+    restart: "no"
+    mem_limit: 32m
+    memswap_limit: 32m
+    networks: [backend]
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/setup-db.sh"]
+    volumes:
+      - ./backup/setup-db.sh:/setup-db.sh:ro
+    environment:
+      PGHOST: db
+      PGUSER: supabase_admin
+      PGPASSWORD: ${POSTGRES_PASSWORD:?generate it}
+      PGDATABASE: postgres
+      BACKUP_DB_PASSWORD: ${BACKUP_DB_PASSWORD:?generate it}
+
+  # It can't change the data, and it doesn't control Docker. Temporary copies go
+  # in its own container, so they never outlive it.
+  backup:
+    build: ./backup
+    restart: unless-stopped
+    mem_limit: 224m
+    memswap_limit: 224m
+    networks: [default, backend]
+    depends_on:
+      edge:
+        condition: service_started
+      backup-setup:
+        condition: service_completed_successfully
+    volumes:
+      - db-config:/data/db-config:ro
+      - files:/data/files:ro
+      - files-meta:/data/files-meta:ro
+      - control:/control
+      - backup-config:/config
+    environment:
+      PGHOST: db
+      PGUSER: readest_backup
+      PGPASSWORD: ${BACKUP_DB_PASSWORD:?generate it}
+      PGDATABASE: postgres
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:?generate it}
+
 networks:
-  # Only edge and client use it: edge for the domain, client to fetch books.
+  # Only edge, client and backup use it: edge for the domain, client to fetch
+  # books, and backup to send the copies.
   default:
   backend:
     internal: true
@@ -210,3 +261,9 @@ volumes:
     name: readest-files
   files-meta:
     name: readest-files-meta
+  # Holds the sign that pauses the app. It isn't backed up.
+  control:
+    name: readest-control
+  # Access to Google Drive and the alert address. It isn't backed up.
+  backup-config:
+    name: readest-backup-config

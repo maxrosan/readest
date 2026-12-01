@@ -1,7 +1,7 @@
 # Readest Cloud on EasyPanel
 
 This folder has the settings for a private Readest Cloud hosted on EasyPanel.
-**Don't deploy it for real use yet.** Backups aren't ready. The full stack has
+**Don't add real books yet.** Backups are written but haven't been tested. The full stack has
 only been tested with fake data, without a domain, and with the official web
 image. The plan and the test results are in
 `openspec/changes/host-readest-cloud`.
@@ -14,6 +14,8 @@ image. The plan and the test results are in
 | `.env.example` | The required settings, without secrets |
 | `generate-secrets.mjs` | Creates `.env` with new secrets |
 | `account.mjs` | Creates accounts and changes passwords |
+| `backup/` | Encrypted daily backups |
+| `restore.compose.yaml` | Restores a backup to new, empty volumes |
 | `tests/` | Storage and edge test (STO), account test (CON) and full stack test (STK) |
 
 `apps/readest-app/src/__tests__/docker/easypanel-compose.test.ts` checks the
@@ -26,7 +28,8 @@ pnpm test --run src/__tests__/docker/easypanel-compose.test.ts
 
 ## Installing
 
-**These steps haven't been tested yet.** Stop if a result is different. Don't
+Steps 1 to 5 worked on the first install, which didn't have backups. **Step 6
+hasn't been tested yet.** Stop if a result is different. Don't
 change the service by trial and error, and don't add real books before backups
 work and a restore has been tested.
 
@@ -37,19 +40,21 @@ work and a restore has been tested.
    docker volume ls --filter name=readest- --format '{{.Name}}'
    ```
 
-   **If this shows `readest-db-data`, `readest-db-config`, `readest-files` or
-   `readest-files-meta`, stop.** They hold data from another install.
+   **If this shows `readest-db-data`, `readest-db-config`, `readest-files`,
+   `readest-files-meta`, `readest-control` or `readest-backup-config`, stop.**
+   They belong to another install.
 2. In EasyPanel, create a Compose service **without a domain**. Use this
    repository as its Git source, the approved branch, and
    `docker/easypanel/compose.yaml` as the compose file.
 3. Follow [Secrets](#secrets).
-4. Deploy. In the deploy log, check that the four volumes above were created. In
-   the service logs, check that `storage-setup` shows `storage-setup: done`, and
+4. Deploy. In the deploy log, check that the six volumes above were created. In
+   the service logs, check that `storage-setup` and `backup-setup` show `done`, and
    that `db` applied the last file in `docker/volumes/db/migrations` and shows
    `PostgreSQL init process complete`. Every container must be running, except
-   `storage-setup`, which ends with code 0.
+   those two, which end with code 0.
 5. Add the domain from `PUBLIC_URL` to **`edge`, port 80**, with HTTPS. Never add
-   one to another service. From another network, check that:
+   one to another service. **Deploy again**, or the address returns `502`: that
+   deploy connects `edge` to EasyPanel's proxy. From another network, check that:
    - `/` opens over HTTPS, and HTTP redirects to it;
    - `/auth/v1/admin/users` and `/readest-files/` return `403`.
 6. Follow [Accounts](#accounts). Then sign in from another browser, and check
@@ -89,7 +94,8 @@ remove a volume.** The volumes hold all the accounts and books.
    ```
 
    This creates `docker/easypanel/.env`, which Git ignores. The script never
-   shows the secrets and never replaces an existing `.env`. **On Windows, the
+   shows the secrets. With an existing `.env`, it only adds missing backup
+   secrets. **On Windows, the
    file gets the folder's permissions, so use a folder only you can open.**
 2. In that file, fill in `PUBLIC_URL` with the public address, with `https://`
    and no slash at the end.
@@ -120,6 +126,90 @@ On every start, `storage` writes the app's account to a file only its own user
 can read. Then `storage-setup` creates the bucket, sets the limits and stops. It
 sends the administrator key to `curl` through standard input, so the key isn't
 in the command. The web app only starts if this works.
+
+## Backups
+
+Once a day, at 06:00 UTC, the `backup` service:
+
+1. pauses the app. Edge returns `503` to new requests;
+2. waits for the requests in progress to end, such as uploads;
+3. copies the database, its settings, the books and the storage metadata, then
+   ends the pause;
+4. checks the database copy, and that every uploaded book has its file;
+5. encrypts the copy, sends it to Google Drive, and then reads back and checks
+   **all** the data there. Only then is the backup valid;
+6. keeps the latest valid backup, plus 7 daily, 4 weekly and 3 monthly ones, and
+   removes the others.
+
+If it fails, the pause ends and the alert service gets a message. The pause also
+has a time limit. Every hour, the service checks that books use less than 20 GB
+and that the server has at least 20 GB free. **It only warns: it doesn't block
+new books.** The copy needs enough disk space for all the data, and must leave
+20 GB free. Reading everything back uses as much download traffic as all the
+backups together.
+
+**If the `backup` container is stopped in the middle of a pause, the app stays
+unavailable until that container starts again.** It removes the pause when it
+starts.
+
+### Setting up backups
+
+1. Follow [Secrets](#secrets) to add `BACKUP_DB_PASSWORD` and `RESTIC_PASSWORD`,
+   then deploy. **Keep `RESTIC_PASSWORD` away from the server. Without it, no one
+   can open the backups.**
+2. At a service that warns when a job doesn't run, such as Healthchecks.io,
+   create a check with a period of one day and a grace time of a few hours. Its
+   address must accept `/fail` at the end. Turn on its notifications and treat
+   the address like a password.
+3. Install rclone on a computer with a browser and run the command below. **In
+   the browser, allow access only to files created by rclone.**
+
+   ```bash
+   rclone config create gdrive drive scope=drive.file
+   ```
+
+4. Find the file with `rclone config file`. Copy **only the `[gdrive]` section**,
+   without showing it to anyone.
+5. In EasyPanel, open a terminal in the `backup` container and run this. Paste
+   that section and then the address. Neither is shown on the screen:
+
+   ```bash
+   bash /backup.sh setup
+   ```
+
+6. In that terminal, make the first backup. It must end with
+   `DONE: the backup is valid`. Then list the backups:
+
+   ```bash
+   bash /backup.sh now
+   bash /backup.sh list
+   ```
+
+7. Check that the alert service got the result, and test a restore.
+
+Until step 5 is done, the `backup` logs say `NOT SET UP` every hour. The access
+to Google Drive and the alert address stay in the `readest-backup-config` volume,
+and nothing backs them up.
+
+### Restoring
+
+**This hasn't been tested yet.** A restore only writes to new volumes. It first
+reads and checks all the data in the backup, and stops if any volume isn't
+empty. The running service isn't changed.
+
+1. Create a temporary Compose service without a domain, with this repository
+   and `docker/easypanel/restore.compose.yaml`. Set `RESTORE_NAME` to a new name
+   and `RESTIC_PASSWORD` to the key of the backup. Create the `.env` file and
+   deploy.
+2. In the terminal of `restore`, run `bash /backup.sh setup` as above, and then:
+
+   ```bash
+   bash /backup.sh restore
+   ```
+
+3. It must end with `DONE: restored to the new volumes`. The steps to open the
+   restored data in an isolated copy of the app, and to use it on the real
+   server, aren't written yet. **Don't replace or delete the original volumes.**
 
 ## Accounts
 
