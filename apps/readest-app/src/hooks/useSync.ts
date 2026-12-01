@@ -337,11 +337,16 @@ export function useSync(bookKey?: string) {
   };
 
   const syncBooks = useCallback(
-    async (books?: Book[], op: SyncOp = 'both', since?: number) => {
+    async (
+      books?: Book[],
+      op: SyncOp = 'both',
+      since?: number,
+      onPushed?: (books: Book[]) => void,
+    ) => {
       if (!lastSyncedAtInited) return;
       if (!isSyncCategoryEnabled('book')) return;
       if ((op === 'push' || op === 'both') && books?.length) {
-        await pushChanges({ books });
+        if (await pushChanges({ books })) onPushed?.(books);
       }
       if (op === 'pull' || op === 'both') {
         return await pullChanges(

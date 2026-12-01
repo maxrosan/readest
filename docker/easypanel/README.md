@@ -1,8 +1,8 @@
 # Readest Cloud on EasyPanel
 
 This folder has the settings for a private Readest Cloud hosted on EasyPanel.
-**Don't add real books yet.** The backup service is installed, but no backup
-or restore has been made yet. The full stack has only been tested with fake data
+**Don't add real books yet.** Backups with small test files are valid, but no
+restore has been made yet. The full stack has only been tested with fake data
 and the official web image. The plan and the test results are in
 `openspec/changes/host-readest-cloud`.
 
@@ -18,6 +18,7 @@ and the official web image. The plan and the test results are in
 | `authorize-drive.mjs` | Lets backups use Google Drive |
 | `backup/` | Encrypted daily backups |
 | `restore.compose.yaml` | Restores a backup to new, empty volumes |
+| `restore-app.compose.yaml` | Opens the restored data in an isolated copy of the app |
 | `tests/` | Storage and edge test (STO), account test (CON) and full stack test (STK) |
 
 `apps/readest-app/src/__tests__/docker/easypanel-compose.test.ts` checks the
@@ -216,19 +217,54 @@ and nothing backs them up.
 reads and checks all the data in the backup, and stops if any volume isn't
 empty. The running service isn't changed.
 
-1. Create a temporary Compose service without a domain, with this repository
-   and `docker/easypanel/restore.compose.yaml`. Set `RESTORE_NAME` to a new name
-   and `RESTIC_PASSWORD` to the key of the backup. Create the `.env` file and
-   deploy.
-2. In the terminal of `restore`, run `bash /backup.sh setup` as above, and then:
+Both services below are temporary. **Never add a domain to them.**
+
+1. Create a Compose service with this repository and
+   `docker/easypanel/restore.compose.yaml`. Set only `RESTORE_NAME`, to a new
+   name, and `RESTIC_PASSWORD`, to the key of the backup. Create the `.env` file
+   and deploy. In the deploy log, check that it only created the five
+   `readest-restore-<name>-*` volumes.
+2. Use `authorize-drive.mjs` to authorize Google Drive again, with the **same
+   client** used for the backups. Another client can't see them.
+3. In the terminal of `restore`, run `bash /backup.sh setup`. A restore doesn't
+   send alerts, so use `https://example.com` as the alert address. Then run:
 
    ```bash
    bash /backup.sh restore
    ```
 
-3. It must end with `DONE: restored to the new volumes`. The steps to open the
-   restored data in an isolated copy of the app, and to use it on the real
-   server, aren't written yet. **Don't replace or delete the original volumes.**
+   It must end with `DONE: restored to the new volumes`. Delete
+   `readest-gdrive.conf` from your computer and clear the clipboard.
+4. Create another Compose service, with `docker/easypanel/restore-app.compose.yaml`.
+   Copy the settings from the original server, with these changes:
+
+   | Setting | Value |
+   |---|---|
+   | `RESTORE_NAME` | The name from step 1 |
+   | `PUBLIC_URL` | `http://localhost:8088` |
+   | `BACKUP_DB_PASSWORD`, `RESTIC_PASSWORD` | `unused` |
+
+   Docker Compose requires the last two, but the copy doesn't use them. The
+   restored database needs the original values of the others. Create the `.env`
+   file and deploy. The log must show that it created only the
+   `readest-restore-<name>-control` volume.
+5. From your computer, open a tunnel to the copy, and keep this terminal open.
+   Replace `<server>` with the server's SSH name, and `<edge-address>` with the
+   internal address of the copy's `edge` container:
+
+   ```bash
+   ssh -N -L 127.0.0.1:8088:<edge-address>:80 <server>
+   ```
+
+6. Open `http://localhost:8088` in a private window. Check sign-in, the library,
+   reading progress and notes. Open an EPUB and a PDF, and compare the SHA-256 of
+   their files with the originals. Then upload, download and delete a new test
+   file. Also check that the original service and its volumes didn't change.
+
+When done, close the tunnel. Deleting the temporary services and their volumes
+is a separate step: list the exact names and confirm them first. **Never delete
+the original volumes.** The steps to use restored data on the real server aren't
+written yet.
 
 ## Accounts
 

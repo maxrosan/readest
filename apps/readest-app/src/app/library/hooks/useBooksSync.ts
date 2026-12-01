@@ -27,6 +27,11 @@ import {
 } from '@/app/library/utils/libraryUtils';
 import { getBookChangedAt, getPrimaryLanguage, pickFresherGroup } from '@/utils/book';
 import { isAudiobook, parseAbsFilePath } from '@/utils/audiobook';
+import { md5 } from '@/utils/md5';
+
+/** Changes whenever anything that goes to the cloud does. */
+const getPushKey = ({ syncedAt: _syncedAt, coverImageUrl: _coverImageUrl, ...book }: Book) =>
+  md5(JSON.stringify(book));
 
 export const useBooksSync = () => {
   const _ = useTranslation();
@@ -43,6 +48,21 @@ export const useBooksSync = () => {
   // `uploaded_at = null` until an unrelated change re-pushed the book.
   const syncPendingRef = useRef(false);
   const handleAutoSyncRef = useRef<() => void>(() => {});
+  // What was last pushed for each book, per account. The cursor can't tell that
+  // a book was pushed if this device's clock is ahead of the server's: the
+  // book's change stays newer than the cursor, so every sync pushed it again
+  // and started the next one. Any change, even one made during a push, gives
+  // the book a new key.
+  const userId = user?.id;
+  const pushedKeysRef = useRef(new Map<string, string>());
+  const rememberPushed = useCallback(
+    (books: Book[]) => {
+      for (const book of books) {
+        pushedKeysRef.current.set(`${userId}/${book.hash}`, getPushKey(book));
+      }
+    },
+    [userId],
+  );
   const releaseSyncLock = useCallback(() => {
     isPullingRef.current = false;
     if (syncPendingRef.current) handleAutoSyncRef.current();
@@ -79,7 +99,8 @@ export const useBooksSync = () => {
       // riding along in `metadata.absSource` (reconcileAbsBooks writes it) and
       // is rebuilt by transformBookFromDB. The strip below still applies to it:
       // the device-field convention holds, only the mirror crosses.
-      .map(({ filePath: _filePath, altFilePaths: _altFilePaths, ...rest }): Book => rest);
+      .map(({ filePath: _filePath, altFilePaths: _altFilePaths, ...rest }): Book => rest)
+      .filter((book) => pushedKeysRef.current.get(`${user.id}/${book.hash}`) !== getPushKey(book));
     return {
       books: newBooks,
       lastSyncedAt: lastSyncedAtBooks,
@@ -178,7 +199,7 @@ export const useBooksSync = () => {
         syncPendingRef.current = false;
         isPullingRef.current = true;
         try {
-          await syncBooks(newBooks.books, 'both');
+          await syncBooks(newBooks.books, 'both', undefined, rememberPushed);
         } finally {
           releaseSyncLock();
         }
@@ -186,7 +207,7 @@ export const useBooksSync = () => {
       SYNC_BOOKS_INTERVAL_SEC * 1000,
       { emitLast: true },
     ),
-    [syncBooks],
+    [syncBooks, userId],
   );
 
   useEffect(() => {
@@ -202,7 +223,7 @@ export const useBooksSync = () => {
     if (!user) return;
     const newBooks = getNewBooks();
     if (newBooks.lastSyncedAt) {
-      await syncBooks(newBooks?.books, 'push');
+      await syncBooks(newBooks?.books, 'push', undefined, rememberPushed);
     }
   }, [user, syncBooks, getNewBooks]);
 

@@ -120,6 +120,44 @@ describe('EasyPanel compose', () => {
     ]);
   });
 
+  test('opens restored data in an isolated copy of the real services', () => {
+    const copy = read('docker/easypanel/restore-app.compose.yaml');
+    const copied = [...entriesOf(copy, 'services')];
+    expect(copied.map(([name]) => name).sort()).toEqual(
+      [...services.keys()].filter((name) => !name.startsWith('backup')).sort(),
+    );
+    for (const [name, block] of copied) {
+      const extended = `    extends:\n      file: compose.yaml\n      service: ${name}`;
+      expect(block.trimEnd()).toBe(`  ${name}:\n${extended}`);
+    }
+    expect(copy).not.toMatch(/readest-(db|files|control|backup)/);
+
+    const networks = entriesOf(copy, 'networks');
+    expect([...networks.keys()].sort()).toEqual(['backend', 'default']);
+    for (const [, block] of networks) expect(block).toMatch(/^ {4}internal: true$/m);
+
+    const volumes = entriesOf(copy, 'volumes');
+    expect([...volumes.keys()].sort()).toEqual([
+      'control',
+      'db-config',
+      'db-data',
+      'files',
+      'files-meta',
+    ]);
+    for (const [name, block] of volumes) {
+      expect(block).toMatch(/^ {4}name: readest-restore-\$\{RESTORE_NAME:\?[^}]+\}-[\w-]+$/m);
+      expect(block).toContain(`}-${name}\n`);
+      // A missing volume must stop the copy, not start it with an empty one.
+      if (name !== 'control') expect(block).toMatch(/^ {4}external: true$/m);
+    }
+  });
+
+  test('refuses an alert address pasted twice', () => {
+    expect(read('docker/easypanel/backup/backup.sh')).toContain(
+      '[[ $address != *https://*https://* ]]',
+    );
+  });
+
   test('never restores to the real volumes', () => {
     const volumes = entriesOf(read('docker/easypanel/restore.compose.yaml'), 'volumes');
     expect(volumes.size).toBe(5);
@@ -130,11 +168,19 @@ describe('EasyPanel compose', () => {
 
   test('uses the same Supabase versions as the upstream compose file', () => {
     const upstreamServices = entriesOf(upstream, 'services');
-    for (const name of ['db', 'kong', 'auth', 'rest']) {
+    for (const name of ['db', 'kong', 'auth']) {
       const expected = imageOf(upstreamServices.get(name) ?? '');
       expect(expected).not.toBe('');
       expect(imageOf(service(name)).split('@')[0]).toBe(expected);
     }
+  });
+
+  // After some time without requests, older versions compared a new sign-in
+  // with an old time, and the first sync failed with "JWT issued at future".
+  test('uses a database API with the fixed clock, newer than upstream', () => {
+    const pinned = /^postgrest\/postgrest:v14\.(\d+)@sha256:[0-9a-f]{64}$/;
+    const minor = imageOf(service('rest')).match(pinned)?.[1];
+    expect(Number(minor)).toBeGreaterThanOrEqual(18);
   });
 
   test('pins the web image to a digest', () => {

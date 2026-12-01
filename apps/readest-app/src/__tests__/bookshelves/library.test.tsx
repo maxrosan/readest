@@ -239,6 +239,21 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe('library bookshelf integration', () => {
+  it('lets an empty library be pulled down to refresh', () => {
+    const onScrollerRef = vi.fn();
+    const view = render(
+      <Bookshelf {...props} libraryBooks={[]} isSelectMode={false} onScrollerRef={onScrollerRef} />,
+    );
+    const scroller = onScrollerRef.mock.lastCall?.[0] as HTMLElement | undefined;
+    expect(scroller).toBeInstanceOf(HTMLElement);
+    expect(scroller!.contains(screen.getByText('Start your library'))).toBe(true);
+    expect(scroller!.querySelector('.transform-wrapper')).not.toBeNull();
+
+    // With books, the list takes over.
+    view.rerender(<Bookshelf {...props} isSelectMode={false} onScrollerRef={onScrollerRef} />);
+    expect(onScrollerRef.mock.lastCall?.[0]).toBeNull();
+  });
+
   it.each([
     'primary',
     'secondary',
