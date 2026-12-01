@@ -158,6 +158,14 @@ describe('EasyPanel compose', () => {
     );
   });
 
+  test('has its work folder before any space check', () => {
+    // A new container has no /work, and without it the space warning is never sent.
+    const script = read('docker/easypanel/backup/backup.sh');
+    const created = script.indexOf('mkdir -p /work');
+    expect(created).toBeGreaterThan(-1);
+    expect(created).toBeLessThan(script.indexOf('check_space() {'));
+  });
+
   test('never restores to the real volumes', () => {
     const volumes = entriesOf(read('docker/easypanel/restore.compose.yaml'), 'volumes');
     expect(volumes.size).toBe(5);
