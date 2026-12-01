@@ -168,11 +168,19 @@ describe('EasyPanel compose', () => {
 
   test('uses the same Supabase versions as the upstream compose file', () => {
     const upstreamServices = entriesOf(upstream, 'services');
-    for (const name of ['db', 'kong', 'auth', 'rest']) {
+    for (const name of ['db', 'kong', 'auth']) {
       const expected = imageOf(upstreamServices.get(name) ?? '');
       expect(expected).not.toBe('');
       expect(imageOf(service(name)).split('@')[0]).toBe(expected);
     }
+  });
+
+  // After some time without requests, older versions compared a new sign-in
+  // with an old time, and the first sync failed with "JWT issued at future".
+  test('uses a database API with the fixed clock, newer than upstream', () => {
+    const pinned = /^postgrest\/postgrest:v14\.(\d+)@sha256:[0-9a-f]{64}$/;
+    const minor = imageOf(service('rest')).match(pinned)?.[1];
+    expect(Number(minor)).toBeGreaterThanOrEqual(18);
   });
 
   test('pins the web image to a digest', () => {

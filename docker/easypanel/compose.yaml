@@ -102,7 +102,9 @@ services:
       GOTRUE_JWT_SECRET: ${JWT_SECRET:?generate it}
 
   rest:
-    image: postgrest/postgrest:v14.3@sha256:7c5840727ad683b0fdbfb9810930665b34f8b44884a4dc740aa8844748a2b85e
+    # Newer than upstream's 14.3, which can refuse the first sign-in after some
+    # time without requests ("JWT issued at future"). Fixed in 14.17 and 14.18.
+    image: postgrest/postgrest:v14.18@sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf
     restart: unless-stopped
     mem_limit: 96m
     memswap_limit: 96m
