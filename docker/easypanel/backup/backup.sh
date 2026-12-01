@@ -23,6 +23,9 @@ export RESTIC_CACHE_DIR=/work/cache
 # Less memory, at the cost of some speed
 export GOGC=20 GOMAXPROCS=1 RCLONE_TRANSFERS=2 RCLONE_DRIVE_CHUNK_SIZE=8M
 
+# A new container doesn't have this folder, and the space check needs it too.
+mkdir -p /work
+
 log() { echo "backup: $*"; }
 fail() {
   log "$*" >&2
@@ -131,7 +134,6 @@ finish() {
 
 backup() {
   is_ready || fail 'run setup first'
-  mkdir -p /work
   exec 9> /work/lock
   flock -n 9 || fail 'another backup is running'
   # From here on, anything that goes wrong ends the pause and sends an alert.

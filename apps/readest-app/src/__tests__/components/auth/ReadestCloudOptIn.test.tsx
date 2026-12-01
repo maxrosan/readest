@@ -60,6 +60,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
 });
 
 describe('ReadestCloudOptIn', () => {
@@ -86,6 +87,14 @@ describe('ReadestCloudOptIn', () => {
     useSettingsStore.setState({ settings: freshInstall } as never);
     render(<ReadestCloudOptIn />);
     expect(box().checked).toBe(true);
+  });
+
+  test('is left out on a self-hosted server, without changing the saved choice', () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true');
+    useSettingsStore.setState({ settings: freshInstall } as never);
+    render(<ReadestCloudOptIn />);
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(saveSettings).not.toHaveBeenCalled();
   });
 
   test('unchecking writes the same explicit opt-out the Integrations checkbox does', async () => {

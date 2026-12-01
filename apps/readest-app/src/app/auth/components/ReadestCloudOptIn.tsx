@@ -3,6 +3,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
 import { persistReadestCloudChoice } from '@/services/sync/cloudSyncActivation';
 import { hasAnyThirdPartyEnabled, isReadestCloudEnabled } from '@/services/sync/cloudSyncProvider';
+import { isSelfHosted } from '@/utils/access';
 
 /**
  * Readest Cloud opt-in, shown on the sign-in page (#6010).
@@ -26,6 +27,10 @@ import { hasAnyThirdPartyEnabled, isReadestCloudEnabled } from '@/services/sync/
  * show checked over a stored `enabled: false`, and `handleChange` would decide
  * whether to pin or clear from the same empty object. The auth page hydrates
  * on mount; this guard keeps the wrong state off the screen until it does.
+ *
+ * Left out on a self-hosted server. People sign in there to sync with it, and
+ * unchecking the box by mistake stopped all syncing without any warning. The
+ * choice is still in Settings > Integrations.
  */
 interface ReadestCloudOptInProps {
   /**
@@ -61,7 +66,7 @@ export default function ReadestCloudOptIn({ onPendingWrite }: ReadestCloudOptInP
     onPendingWrite?.(write);
   };
 
-  if (!hydrated) return null;
+  if (!hydrated || isSelfHosted()) return null;
 
   return (
     <div className='flex w-full flex-col gap-4'>
