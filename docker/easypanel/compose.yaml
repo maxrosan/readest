@@ -15,6 +15,7 @@ services:
     depends_on: [client, kong, storage]
     volumes:
       - ./edge/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./edge/pages:/pages:ro
       - control:/control:ro
 
   client:

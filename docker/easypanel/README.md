@@ -10,6 +10,7 @@ and the official web image. The plan and the test results are in
 |---|---|
 | `compose.yaml` | All the services. Only `edge` is public, and no ports are published. |
 | `edge/default.conf` | Public routes, blocked routes and limits |
+| `edge/pages/` | Public pages that Google requires to publish the backup app |
 | `storage/` | Scripts that start the storage and limit the app's key |
 | `.env.example` | The required settings, without secrets |
 | `generate-secrets.mjs` | Creates `.env` with new secrets |
@@ -167,7 +168,11 @@ starts.
    - under **Data Access**, add only
      `https://www.googleapis.com/auth/drive.file`, not the scopes listed there;
    - under **Audience**, **publish the app**. In "Testing", Google ends the
-     access after a week, and the backups stop.
+     access after a week, and the backups stop. Google may first require two
+     addresses under **Branding**. Check that the text in `edge/pages/` is right
+     for your server, then use `/backup-info` as the home page and
+     `/backup-info/privacy` as the privacy policy, both after your
+     `PUBLIC_URL`. Add its domain to the authorized ones.
 
    **Keep the client ID and secret away from the server, with
    `RESTIC_PASSWORD`.** Only this client can use the backups in Google Drive, so

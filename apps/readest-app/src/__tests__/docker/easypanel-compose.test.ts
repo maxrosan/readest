@@ -275,6 +275,22 @@ describe('EasyPanel edge routes', () => {
     expect(files).toMatch(/proxy_pass http:\/\/\$storage;/);
   });
 
+  test('serves the backup pages as they are, without the app or an email address', () => {
+    expect(service('edge')).toContain('- ./edge/pages:/pages:ro');
+    for (const [route, file] of [
+      ['/backup-info', 'backup-info.html'],
+      ['/backup-info/privacy', 'backup-privacy.html'],
+    ]) {
+      const block = nginxBlock(`location = ${route}`);
+      expect(block).toContain(`alias /pages/${file};`);
+      expect(block).not.toContain('proxy_pass');
+      const page = read(`docker/easypanel/edge/pages/${file}`);
+      expect(page).toContain('<html lang="pt-BR">');
+      expect(page).not.toMatch(/<script|https?:|@/);
+    }
+    expect(read('docker/easypanel/edge/pages/backup-privacy.html')).toContain('drive.file');
+  });
+
   test('blocks requests for the bucket itself', () => {
     expect(nginxBlock('location = /readest-files')).toMatch(/return 403;/);
     expect(nginxBlock('location = /readest-files/')).toMatch(/return 403;/);
