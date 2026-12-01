@@ -6,6 +6,7 @@ import {
   CJK_SANS_SERIF_FONTS,
   CJK_SERIF_FONTS,
 } from '@/services/constants';
+import tinycolor from 'tinycolor2';
 import { BookFormat, FIXED_LAYOUT_FORMATS, ViewSettings } from '@/types/book';
 import {
   themes,
@@ -240,6 +241,46 @@ const isLightCssColor = (value: string): boolean => {
     return luminance > 0.85;
   }
   return false;
+};
+
+// Below this contrast, text can hardly be seen: dark grey on a dark page, for
+// example. What is lightened reaches the contrast recommended for text.
+const MIN_TEXT_CONTRAST = 3;
+const GOOD_TEXT_CONTRAST = 4.5;
+
+/**
+ * In dark mode, replaces a rule's text color if it is too dark for the
+ * background. Books often set dark greys for a white page. Greys take the
+ * theme's text color, and other colors are mixed with it to keep their hue.
+ */
+const lightenUnreadableText = (block: string, bg: string, fg: string): string => {
+  const backgrounds = [...block.matchAll(/[\s;{]background(?:-color)?\s*:\s*([^;!}]+)/gi)];
+  const own = backgrounds.at(-1)?.[1]?.trim();
+  const ownColor = tinycolor(own);
+  const isSeeThrough =
+    !own || /^(none|inherit|initial|unset)$/i.test(own) || ownColor.getAlpha() === 0;
+  // An image, a gradient or a variable: what is behind the text isn't known.
+  if (!isSeeThrough && !ownColor.isValid()) return block;
+  const behind = isSeeThrough ? tinycolor(bg) : ownColor;
+
+  return block.replace(
+    /([\s;{])color\s*:\s*([^;!}]+)(?=\s*[;!}])/gi,
+    (decl: string, before: string, value: string) => {
+      const raw = value.trim();
+      const color = tinycolor(raw);
+      if (!color.isValid() || color.getAlpha() === 0) return decl;
+      if (!color.isDark() || tinycolor.readability(color, behind) >= MIN_TEXT_CONTRAST) return decl;
+      if (color.toHsl().s < 0.15) return `${before}color: var(--theme-fg-color)`;
+      let keep = 80;
+      while (
+        keep > 0 &&
+        tinycolor.readability(tinycolor.mix(fg, color, keep), behind) < GOOD_TEXT_CONTRAST
+      ) {
+        keep -= 10;
+      }
+      return `${before}color: color-mix(in srgb, ${raw} ${keep}%, var(--theme-fg-color))`;
+    },
+  );
 };
 
 const getDarkModeLightBackgroundOverrides = (bg: string) => `
@@ -1904,18 +1945,19 @@ export const transformStylesheet = (
       return prefix + wrapPublisherFonts(families, true) + (important ? important[0] : '');
     })
     .replace(/([\s;])font-weight\s*:\s*normal/gi, '$1font-weight: var(--font-weight)')
-    .replace(/([\s;])color\s*:\s*black/gi, '$1color: var(--theme-fg-color)')
+    // `{` for minified CSS, where nothing separates it from the declaration
+    .replace(/([\s;{])color\s*:\s*black/gi, '$1color: var(--theme-fg-color)')
     // the whole hex value, or `#000` would also match the start of `#0000FF` (#6858)
     .replace(
-      /([\s;])color\s*:\s*#(?:000f?|000000(?:ff)?)(?![0-9a-f])/gi,
+      /([\s;{])color\s*:\s*#(?:000f?|000000(?:ff)?)(?![0-9a-f])/gi,
       '$1color: var(--theme-fg-color)',
     )
-    .replace(/([\s;])color\s*:\s*rgb\(0,\s*0,\s*0\)/gi, '$1color: var(--theme-fg-color)');
+    .replace(/([\s;{])color\s*:\s*rgb\(0,\s*0,\s*0\)/gi, '$1color: var(--theme-fg-color)');
 
-  const { isDarkMode, bg } = getThemeCode();
+  const { isDarkMode, bg, fg } = getThemeCode();
   if (isDarkMode) {
     css = css.replace(ruleRegex, (match, selector, block) => {
-      const rewritten = block.replace(
+      let rewritten = block.replace(
         /background(-color)?\s*:\s*([^;!}]+)(\s*!important)?(?=\s*[;!}])/gi,
         (decl: string, _prop: string, value: string, important?: string) => {
           const raw = value.trim().split(/\s+/)[0] ?? '';
@@ -1923,6 +1965,7 @@ export const transformStylesheet = (
           return `background-color: ${bg}${important ?? ''}`;
         },
       );
+      rewritten = lightenUnreadableText(rewritten, bg, fg);
       return rewritten === block ? match : selector + rewritten;
     });
   }

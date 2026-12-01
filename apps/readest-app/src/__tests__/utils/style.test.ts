@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 
 vi.mock('@/utils/misc', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -793,6 +793,82 @@ describe('transformStylesheet', () => {
       const result = transformStylesheet(css, VW, VH, VERTICAL);
       expect(result).toContain('background-color: #222');
       localStorage.removeItem('themeMode');
+    });
+  });
+
+  describe('dark mode dark text', () => {
+    const FG = 'var(--theme-fg-color)';
+    const transform = (css: string) => transformStylesheet(css, VW, VH, VERTICAL);
+
+    beforeEach(() => {
+      localStorage.setItem('themeMode', 'dark');
+      localStorage.setItem('themeColor', 'default');
+    });
+    afterEach(() => {
+      localStorage.removeItem('themeMode');
+      localStorage.removeItem('themeColor');
+    });
+
+    it.each([
+      '#000',
+      'black',
+      'rgb(0,0,0)',
+    ])('replaces %s in minified CSS, in any theme', (color) => {
+      expect(transform(`a{color:${color}}`)).toContain(`color: ${FG}`);
+      localStorage.setItem('themeMode', 'light');
+      expect(transform(`a{color:${color}}`)).toContain(`color: ${FG}`);
+    });
+
+    it.each([
+      '#404040',
+      '#333',
+      '#070707',
+      '#595959',
+      'rgba(64,64,64,.75)',
+    ])('replaces the dark grey %s, which can hardly be seen on the page', (color) => {
+      expect(transform(`h1,h2{font-weight:300;color:${color}}`)).toContain(`color: ${FG}`);
+    });
+
+    it('keeps !important', () => {
+      expect(transform('p { color: #404040!important; }')).toMatch(
+        /color: var\(--theme-fg-color\) ?!important/,
+      );
+    });
+
+    it.each(['#2e3092', '#800000'])('lightens %s but keeps its hue', (color) => {
+      expect(transform(`h2 { color: ${color}; }`)).toMatch(
+        new RegExp(`color: color-mix\\(in srgb, ${color} \\d+%, var\\(--theme-fg-color\\)\\)`),
+      );
+    });
+
+    it.each([
+      '#fff',
+      '#f65d22',
+      '#b3b3b3',
+      'inherit',
+      'transparent',
+      'var(--x)',
+    ])('leaves %s alone', (color) => {
+      expect(transform(`a { color: ${color}; }`)).toContain(`color: ${color}`);
+    });
+
+    it('measures the text against the background of its own rule', () => {
+      // Dark text on a band that stays orange can be read.
+      expect(transform('.note { background: #f93; color: #333; }')).toContain('color: #333');
+      // A white box turns dark, so its text must turn light.
+      expect(transform('.box { background: #fff; color: #333; }')).toContain(`color: ${FG}`);
+      // What is behind the text isn't known.
+      expect(transform('.art { background: url(a.png); color: #333; }')).toContain('color: #333');
+    });
+
+    it('only changes text colors', () => {
+      const css = '.box { border-color: #333; background-color: #222; outline-color: #111; }';
+      expect(transform(css)).toBe(css);
+    });
+
+    it('leaves dark grey text alone in light mode', () => {
+      localStorage.setItem('themeMode', 'light');
+      expect(transform('h1 { color: #404040; }')).toContain('color: #404040');
     });
   });
 
