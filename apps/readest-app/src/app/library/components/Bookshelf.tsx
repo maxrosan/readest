@@ -1281,8 +1281,15 @@ const Bookshelf: React.FC<BookshelfProps> = ({
         </div>
       )}
       {!visibleBooks.length ? (
-        <div className='flex min-h-0 flex-1 items-center-safe justify-center overflow-y-auto p-6'>
-          <LibraryEmptyState onImport={handleImportBooks} />
+        // It takes the list's place, so it must also take pull-to-refresh. Books
+        // sent from another device can be waiting for an empty library.
+        <div
+          ref={onScrollerRef}
+          className='flex min-h-0 flex-1 items-center-safe justify-center overflow-y-auto p-6'
+        >
+          <div className='transform-wrapper'>
+            <LibraryEmptyState onImport={handleImportBooks} />
+          </div>
         </div>
       ) : contentSearch?.query.trim() && appService ? (
         <LibrarySearchResults
