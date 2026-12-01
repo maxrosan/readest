@@ -55,6 +55,7 @@ setup() {
   echo 'Paste the alert address (https://...) and press Enter:'
   read -r address
   [[ $address =~ ^https://[^\"[:space:]]+$ ]] || fail 'that is not a valid https address'
+  [[ $address != *https://*https://* ]] || fail 'the address was pasted twice'
   RCLONE_CONFIG=$RCLONE_CONFIG.new rclone mkdir gdrive:readest-backup
   mv "$RCLONE_CONFIG.new" "$RCLONE_CONFIG"
   printf '%s' "$address" > "$PING"

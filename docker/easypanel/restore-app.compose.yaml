@@ -1,0 +1,75 @@
+# Opens restored data in a temporary copy of the app, to test a restore. First,
+# restore.compose.yaml must fill the volumes. It uses the real services, so it
+# also needs their settings from .env, except for:
+#   PUBLIC_URL=http://localhost:8088
+#   RESTORE_NAME=<the name used for the restore>
+#   BACKUP_DB_PASSWORD=unused
+#   RESTIC_PASSWORD=unused
+# Compose requires the last two, but no service here gets them.
+# It has no backups, ports or internet access. Don't add a domain. An SSH tunnel
+# reaches it, as the guide explains.
+services:
+  edge:
+    extends:
+      file: compose.yaml
+      service: edge
+
+  client:
+    extends:
+      file: compose.yaml
+      service: client
+
+  kong:
+    extends:
+      file: compose.yaml
+      service: kong
+
+  auth:
+    extends:
+      file: compose.yaml
+      service: auth
+
+  rest:
+    extends:
+      file: compose.yaml
+      service: rest
+
+  db:
+    extends:
+      file: compose.yaml
+      service: db
+
+  storage:
+    extends:
+      file: compose.yaml
+      service: storage
+
+  storage-setup:
+    extends:
+      file: compose.yaml
+      service: storage-setup
+
+networks:
+  default:
+    internal: true
+  backend:
+    internal: true
+
+# External volumes must already exist, so a wrong name stops the copy instead of
+# starting it with an empty database.
+volumes:
+  db-data:
+    name: readest-restore-${RESTORE_NAME:?use the name of the restore}-db-data
+    external: true
+  db-config:
+    name: readest-restore-${RESTORE_NAME:?use the name of the restore}-db-config
+    external: true
+  files:
+    name: readest-restore-${RESTORE_NAME:?use the name of the restore}-files
+    external: true
+  files-meta:
+    name: readest-restore-${RESTORE_NAME:?use the name of the restore}-files-meta
+    external: true
+  # New and empty: only edge uses it, to check for a pause.
+  control:
+    name: readest-restore-${RESTORE_NAME:?use the name of the restore}-control

@@ -120,6 +120,44 @@ describe('EasyPanel compose', () => {
     ]);
   });
 
+  test('opens restored data in an isolated copy of the real services', () => {
+    const copy = read('docker/easypanel/restore-app.compose.yaml');
+    const copied = [...entriesOf(copy, 'services')];
+    expect(copied.map(([name]) => name).sort()).toEqual(
+      [...services.keys()].filter((name) => !name.startsWith('backup')).sort(),
+    );
+    for (const [name, block] of copied) {
+      const extended = `    extends:\n      file: compose.yaml\n      service: ${name}`;
+      expect(block.trimEnd()).toBe(`  ${name}:\n${extended}`);
+    }
+    expect(copy).not.toMatch(/readest-(db|files|control|backup)/);
+
+    const networks = entriesOf(copy, 'networks');
+    expect([...networks.keys()].sort()).toEqual(['backend', 'default']);
+    for (const [, block] of networks) expect(block).toMatch(/^ {4}internal: true$/m);
+
+    const volumes = entriesOf(copy, 'volumes');
+    expect([...volumes.keys()].sort()).toEqual([
+      'control',
+      'db-config',
+      'db-data',
+      'files',
+      'files-meta',
+    ]);
+    for (const [name, block] of volumes) {
+      expect(block).toMatch(/^ {4}name: readest-restore-\$\{RESTORE_NAME:\?[^}]+\}-[\w-]+$/m);
+      expect(block).toContain(`}-${name}\n`);
+      // A missing volume must stop the copy, not start it with an empty one.
+      if (name !== 'control') expect(block).toMatch(/^ {4}external: true$/m);
+    }
+  });
+
+  test('refuses an alert address pasted twice', () => {
+    expect(read('docker/easypanel/backup/backup.sh')).toContain(
+      '[[ $address != *https://*https://* ]]',
+    );
+  });
+
   test('never restores to the real volumes', () => {
     const volumes = entriesOf(read('docker/easypanel/restore.compose.yaml'), 'volumes');
     expect(volumes.size).toBe(5);
