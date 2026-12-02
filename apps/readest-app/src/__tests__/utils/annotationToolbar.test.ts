@@ -19,7 +19,7 @@ describe('annotationToolbar helpers', () => {
     expect(ALL_ANNOTATION_TOOL_TYPES).toEqual(annotationToolButtons.map((b) => b.type));
   });
 
-  test('default toolbar is the eight non-share tools in canonical order', () => {
+  test('default toolbar is the eight non-share tools in canonical order, then Add to Notebook', () => {
     expect(DEFAULT_ANNOTATION_TOOLBAR_ITEMS).toEqual([
       'copy',
       'highlight',
@@ -29,6 +29,7 @@ describe('annotationToolbar helpers', () => {
       'translate',
       'tts',
       'proofread',
+      'notebook',
     ]);
     expect(DEFAULT_ANNOTATION_TOOLBAR_ITEMS).not.toContain('share');
   });
@@ -73,6 +74,7 @@ describe('annotationToolbar helpers', () => {
       'share',
       'shareqr',
       'quotecard',
+      'notebook',
     ]);
   });
 

@@ -134,6 +134,11 @@ import type { QuoteCardColors, QuoteCardFont } from '@/utils/quoteCard';
 import { getFontFamilies } from '@/utils/style';
 import type { QuoteCardContent } from '@/utils/quoteCardRenderer';
 import ImportAnnotationsDialog from './ImportAnnotationsDialog';
+import {
+  addPassageToNotebook,
+  getNotebookBook,
+} from '@/app/reader/components/sectionNotebook/notebookQuotes';
+import { useSectionNotebookStore } from '@/store/sectionNotebookStore';
 import Alert from '@/components/Alert';
 import ModalPortal from '@/components/ModalPortal';
 import { SelectedFile, useFileSelector } from '@/hooks/useFileSelector';
@@ -1778,6 +1783,25 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     handleDismissPopupAndSelection();
   };
 
+  const canOpenNotebook = useSectionNotebookStore((s) => s.canOpenNotebook(bookKey));
+  const handleAddToNotebook = () => {
+    const found = getNotebookBook(bookKey);
+    if (!selection?.cfi || !selection.text || !found) return;
+    const result = addPassageToNotebook(bookKey, found.book, found.view, {
+      text: selection.text,
+      cfi: selection.cfi,
+    });
+    if (result === 'unknown') {
+      eventDispatcher.dispatch('toast', {
+        type: 'error',
+        message: _("This passage's section wasn't found"),
+        timeout: 3000,
+      });
+      return;
+    }
+    handleDismissPopupAndSelection();
+  };
+
   const handleShare = () => {
     if (!selection?.text) return;
     const position = trianglePosition
@@ -3017,6 +3041,13 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
         return { tooltipText: _(label), Icon, onClick: handleShareQR };
       case 'quotecard':
         return { tooltipText: _(label), Icon, onClick: () => void handleQuoteCard() };
+      case 'notebook':
+        return {
+          tooltipText: _(label),
+          Icon,
+          onClick: handleAddToNotebook,
+          disabled: !selection?.cfi || !canOpenNotebook,
+        };
       default:
         return null;
     }

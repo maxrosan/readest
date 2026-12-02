@@ -14,8 +14,18 @@ export const NOTEBOOK_BOOK_SHARE = 0.47;
  */
 export type NotebookMode = 'split' | 'full';
 
+/**
+ * Something to do in the notebook once it shows: add a passage of the book at
+ * its end, or show the latest item of a passage.
+ */
+export type NotebookRequest =
+  | { kind: 'quote'; text: string; target: string }
+  | { kind: 'show'; target: string };
+
 export interface NotebookPanel {
   section: NotebookSection;
+  /** Waiting for the notebook of `section`; `nonce` tells one request from the next. */
+  request?: NotebookRequest & { nonce: number };
   /** Chosen from the room there was when it opened, and kept until it closes. */
   mode: NotebookMode;
   /** Until it is, the notebook slides in over the book, which keeps its size. */
@@ -30,7 +40,9 @@ interface SectionNotebookState {
   /** False when there is no room for it. */
   canOpenNotebook: (bookKey: string) => boolean;
   /** Opens the notebook of `section`, or shows that one in the open notebook. */
-  openNotebook: (bookKey: string, section: NotebookSection) => boolean;
+  openNotebook: (bookKey: string, section: NotebookSection, request?: NotebookRequest) => boolean;
+  /** The request `nonce` was done, or can't be. */
+  finishRequest: (bookKey: string, nonce: number) => void;
   settleNotebook: (bookKey: string) => void;
   /** Gives the notebook all of the space, or the book back its part. */
   setNotebookMode: (bookKey: string, mode: NotebookMode) => void;
@@ -42,6 +54,8 @@ const without = <T>(all: Record<string, T>, key: string): Record<string, T> => {
   const { [key]: _gone, ...rest } = all;
   return rest;
 };
+
+let lastNonce = 0;
 
 export const useSectionNotebookStore = create<SectionNotebookState>((set, get) => ({
   sizes: {},
@@ -56,19 +70,25 @@ export const useSectionNotebookStore = create<SectionNotebookState>((set, get) =
     }));
   },
   canOpenNotebook: (bookKey) => (get().sizes[bookKey]?.width ?? 0) >= NOTEBOOK_MIN_WIDTH,
-  openNotebook: (bookKey, section) => {
+  openNotebook: (bookKey, section, request) => {
     const size = get().sizes[bookKey];
     if (!size || size.width < NOTEBOOK_MIN_WIDTH) return false;
     const open = get().panels[bookKey];
-    const panel: NotebookPanel = open
-      ? { ...open, section }
-      : {
-          section,
-          mode: size.height < NOTEBOOK_MIN_HEIGHT ? 'full' : 'split',
-          isSettled: false,
-        };
+    const panel: NotebookPanel = {
+      mode: open?.mode ?? (size.height < NOTEBOOK_MIN_HEIGHT ? 'full' : 'split'),
+      isSettled: open?.isSettled ?? false,
+      section,
+      // A request for another notebook is dropped with it.
+      ...(request ? { request: { ...request, nonce: ++lastNonce } } : {}),
+    };
     set((state) => ({ panels: { ...state.panels, [bookKey]: panel } }));
     return true;
+  },
+  finishRequest: (bookKey, nonce) => {
+    const panel = get().panels[bookKey];
+    if (panel?.request?.nonce !== nonce) return;
+    const { request: _done, ...rest } = panel;
+    set((state) => ({ panels: { ...state.panels, [bookKey]: rest } }));
   },
   settleNotebook: (bookKey) => {
     const panel = get().panels[bookKey];

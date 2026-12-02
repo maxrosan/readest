@@ -11,6 +11,7 @@ import { BsPencilSquare } from 'react-icons/bs';
 import { BsTranslate } from 'react-icons/bs';
 import { FaHeadphones } from 'react-icons/fa6';
 import { IoIosBuild } from 'react-icons/io';
+import { PiNotebook } from 'react-icons/pi';
 import { AnnotationToolType } from '@/types/annotator';
 import { isSystemDictionarySupported } from '@/services/dictionaries/systemDictionary';
 import { stubTranslation as _ } from '@/utils/misc';
@@ -143,6 +144,12 @@ export const annotationToolButtons = createAnnotationToolButtons([
     label: _('Quote Card'),
     tooltip: _('Create a quote card image from the selection'),
     Icon: FiImage,
+  },
+  {
+    type: 'notebook',
+    label: _('Add to Notebook'),
+    tooltip: _('Add the selected passage to the notebook of its section'),
+    Icon: PiNotebook,
   },
 ]);
 

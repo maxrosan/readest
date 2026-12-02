@@ -11,6 +11,7 @@ import 'overlayscrollbars/overlayscrollbars.css';
 
 import TOCView from './TOCView';
 import BooknoteView from './BooknoteView';
+import SectionNotebooksView from '../sectionNotebook/SectionNotebookList';
 import TabNavigation from './TabNavigation';
 import ChatHistoryView from './ChatHistoryView';
 
@@ -123,6 +124,7 @@ const SidebarContent: React.FC<{
               {targetTab === 'bookmarks' && (
                 <BooknoteView type='bookmark' toc={bookDoc.toc ?? []} bookKey={sideBarBookKey} />
               )}
+              {targetTab === 'notebooks' && <SectionNotebooksView bookKey={sideBarBookKey} />}
             </div>
           </OverlayScrollbarsComponent>
         )}

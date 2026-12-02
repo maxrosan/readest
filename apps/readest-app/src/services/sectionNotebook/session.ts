@@ -19,6 +19,17 @@ const sessions = new Map<string, OpenSession>();
 export const getNotebookSession = (bookHash: string): NotebookSession | undefined =>
   sessions.get(bookHash);
 
+const sessionListeners = new Set<() => void>();
+const sessionsChanged = () => {
+  for (const listener of sessionListeners) listener();
+};
+
+/** Told when a book's notebooks open or close. */
+export const subscribeNotebookSessions = (listener: () => void): (() => void) => {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+};
+
 const close = async ({ store, sync, opening }: OpenSession) => {
   sync.stop();
   const closed = store.close();
@@ -59,6 +70,7 @@ export const openNotebooks = (
     });
     session = { store, sync, users: 0, opening };
     sessions.set(bookHash, session);
+    sessionsChanged();
   }
   const opened = session;
   opened.users++;
@@ -71,6 +83,7 @@ export const openNotebooks = (
     opened.users--;
     if (opened.users) return;
     sessions.delete(bookHash);
+    sessionsChanged();
     void close(opened);
   };
   return { session: opened, release };

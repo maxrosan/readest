@@ -5,6 +5,7 @@ import { useBookDataStore } from '@/store/bookDataStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useThemeStore } from '@/store/themeStore';
 import NotebookPanel from './NotebookPanel';
+import { getNotebookBook, goToPassage } from './notebookQuotes';
 import SectionNotebookButton from './SectionNotebookButton';
 import { useCurrentNotebookSection } from './useCurrentNotebookSection';
 
@@ -28,6 +29,10 @@ const SectionNotebook: React.FC<{ bookKey: string }> = ({ bookKey }) => {
       session={session}
       currentSection={currentSection}
       theme={theme}
+      goToPassage={async (cfi) => {
+        const found = getNotebookBook(bookKey);
+        return !!found && goToPassage(found.view, found.book.sections.length, cfi);
+      }}
     />
   );
 };

@@ -31,6 +31,7 @@ describe('Sidebar TabNavigation', () => {
       ['TOC', 'false'],
       ['Annotate', 'true'],
       ['Bookmark', 'false'],
+      ['Section Notebooks', 'false'],
     ]);
   });
 });

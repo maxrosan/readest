@@ -28,9 +28,11 @@ export const ALL_ANNOTATION_TOOL_TYPES: AnnotationToolType[] = [
   'share',
   'shareqr',
   'quotecard',
+  'notebook',
 ];
 
-// Default toolbar: the eight pre-existing tools in their original order.
+// Default toolbar: the eight pre-existing tools in their original order, and
+// Add to Notebook after them.
 // 'share' starts hidden in the Available tray per the #4014 design, and
 // 'copylink' is opt-in the same way (#5452) — a niche action most readers
 // never need, reachable by adding it in Customize Toolbar. So is
@@ -38,6 +40,7 @@ export const ALL_ANNOTATION_TOOL_TYPES: AnnotationToolType[] = [
 // (#7497), and 'xray', which asks the X-Ray alone, and 'systemdictionary', which hands the word to the OS Look Up
 // while Dictionary keeps the in-app dictionaries (#6728), and 'vocabulary', which
 // saves the word to the vocabulary list without opening the dictionary.
+// 'notebook' adds the passage to the notebook of its section.
 export const DEFAULT_ANNOTATION_TOOLBAR_ITEMS: AnnotationToolType[] = [
   'copy',
   'highlight',
@@ -47,6 +50,7 @@ export const DEFAULT_ANNOTATION_TOOLBAR_ITEMS: AnnotationToolType[] = [
   'translate',
   'tts',
   'proofread',
+  'notebook',
 ];
 
 // Drop unknown/duplicate entries; fall back to the default when unset (a

@@ -6,6 +6,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { RiLink } from 'react-icons/ri';
 import tinycolor from 'tinycolor2';
 import { useTranslation } from '@/hooks/useTranslation';
 import { roundPoints, simplifyPoints, type InkPoint } from '@/services/handwriting/model';
@@ -23,6 +24,7 @@ import {
   type Bounds,
 } from '@/services/sectionNotebook/geometry';
 import type { NotebookStroke, QuoteItem, TextItem } from '@/services/sectionNotebook/types';
+import type { NotebookRequest } from '@/store/sectionNotebookStore';
 import {
   TEXT_LAYER_WIDTH,
   VERSION_GAP,
@@ -45,6 +47,12 @@ interface NotebookCanvasProps {
   theme: NotebookTheme;
   /** Text that can't be saved whole is refused, never cut: this tells the person. */
   onTextTooLong?: () => void;
+  /** Done once what is in the notebook has been laid out, then told with `onRequestDone`. */
+  request?: (NotebookRequest & { nonce: number }) | null;
+  /** `isDone` is false for a passage too long to add, or one the notebook doesn't have. */
+  onRequestDone?: (nonce: number, isDone: boolean) => void;
+  /** The link of a passage was followed. */
+  onOpenQuote?: (quote: QuoteItem) => void;
 }
 
 // Sizes below are in units of the notebook's width.
@@ -56,6 +64,11 @@ const NEW_TEXT_WIDTH = 0.5;
 const ROOM_BELOW = 1;
 /** Spacing of the dots and lines of the paper. */
 const RULE = 0.04;
+/** Where a passage is added: its side margins, and the room above it. */
+const QUOTE_X = 0.05;
+const QUOTE_GAP = 0.05;
+/** Room left above an item that is scrolled to, as a share of the visible height. */
+const ABOVE_SHOWN = 0.2;
 /** Room for the notice under two versions of a text. */
 const NOTICE_HEIGHT = 0.05;
 
@@ -93,6 +106,9 @@ const NotebookCanvas: React.FC<NotebookCanvasProps> = ({
   width,
   theme,
   onTextTooLong,
+  request,
+  onRequestDone,
+  onOpenQuote,
 }) => {
   const _ = useTranslation();
   const { content, selection, editing } = useSyncExternalStore(
@@ -491,6 +507,51 @@ const NotebookCanvas: React.FC<NotebookCanvasProps> = ({
     if (tool !== 'text') doc.finishText();
   }, [doc, tool]);
 
+  /** Where to scroll to once the page has grown to hold it, in units of the width. */
+  const scrollTarget = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    const y = scrollTarget.current;
+    if (!scroller || y === null) return;
+    scrollTarget.current = null;
+    scroller.scrollTop = Math.max(0, y * W - scroller.clientHeight * ABOVE_SHOWN);
+  });
+
+  const isLaidOut = W > 0 && placed.every(({ id }) => heights.has(id));
+  useEffect(() => {
+    if (!request || !isLaidOut) return;
+    const scrollTo = (y: number) => {
+      scrollTarget.current = y;
+    };
+    const focusLink = (id: string) =>
+      layerRef.current
+        ?.querySelector<HTMLElement>(`[data-notebook-id="${id}"] [data-notebook-quote-link]`)
+        ?.focus({ preventScroll: true });
+    if (request.kind === 'quote') {
+      const isEmpty = !placed.length && !content.strokes.length;
+      const y = isEmpty ? QUOTE_GAP : bottom + QUOTE_GAP;
+      const isAdded = doc.addQuote({
+        text: request.text,
+        target: request.target,
+        x: QUOTE_X,
+        y,
+        width: 1 - 2 * QUOTE_X,
+      });
+      if (isAdded) scrollTo(y);
+      onRequestDone?.(request.nonce, isAdded);
+    } else {
+      const quote = content.quotes.findLast(({ target }) => target === request.target);
+      if (quote) {
+        doc.select({ strokes: [], items: [quote.id] });
+        scrollTo(topOf(quote));
+        focusLink(quote.id);
+      }
+      onRequestDone?.(request.nonce, !!quote);
+    }
+    // Done once for each request, with what is laid out then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request?.nonce, isLaidOut]);
+
   // A box being typed in grows with its text.
   useLayoutEffect(() => {
     const editor = editorRef.current;
@@ -613,6 +674,10 @@ const NotebookCanvas: React.FC<NotebookCanvasProps> = ({
               }}
             >
               {quote.text}
+              <QuoteLink
+                label={_('Go to the passage in the book')}
+                onOpen={() => onOpenQuote?.(quote)}
+              />
             </blockquote>
           ))}
           {content.texts
@@ -688,3 +753,36 @@ const NotebookCanvas: React.FC<NotebookCanvasProps> = ({
 };
 
 export default NotebookCanvas;
+
+/**
+ * The link of a passage. It works with every tool: a touch on it is never
+ * taken as writing.
+ */
+const QuoteLink: React.FC<{ label: string; onOpen: () => void }> = ({ label, onOpen }) => {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    const button = ref.current;
+    if (!button) return;
+    // Before the page's own listener, which would start a stroke.
+    const keep = (e: Event) => e.stopPropagation();
+    button.addEventListener('pointerdown', keep);
+    return () => button.removeEventListener('pointerdown', keep);
+  }, []);
+  return (
+    <button
+      ref={ref}
+      type='button'
+      data-notebook-quote-link=''
+      aria-label={label}
+      title={label}
+      className='ms-2 inline-flex items-center rounded align-middle'
+      style={{ color: 'inherit', fontStyle: 'normal', padding: 4, minWidth: 32, minHeight: 32 }}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen();
+      }}
+    >
+      <RiLink aria-hidden size={20} />
+    </button>
+  );
+};

@@ -14,4 +14,5 @@ export type AnnotationToolType =
   | 'proofread'
   | 'share'
   | 'shareqr'
-  | 'quotecard';
+  | 'quotecard'
+  | 'notebook';

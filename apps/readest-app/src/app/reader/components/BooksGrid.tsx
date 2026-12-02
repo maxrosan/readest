@@ -49,6 +49,7 @@ import DoubleBorder from './DoubleBorder';
 import ReadingStatsTracker from './ReadingStatsTracker';
 import NotebookLayout, { useBookInsets } from './sectionNotebook/NotebookLayout';
 import NotebookPullUp from './sectionNotebook/NotebookPullUp';
+import NotebookMarks from './sectionNotebook/NotebookMarks';
 import SectionNotebook from './sectionNotebook/SectionNotebook';
 
 interface BooksGridProps {
@@ -351,6 +352,7 @@ const BookCellInner: React.FC<BookCellProps> = ({
           <HandwritingOverlay bookKey={bookKey} gridInsets={gridInsets} />
           <BookmarkPullDown bookKey={bookKey} ribbonHidden={!!hoveredBookKey} slideRef={slideRef} />
           <NotebookPullUp bookKey={bookKey} slideRef={slideRef} />
+          <NotebookMarks bookKey={bookKey} />
           <PageNavigationButtons bookKey={bookKey} isDropdownOpen={isDropdownOpen} />
           <JumpReturn bookKey={bookKey} gridInsets={gridInsets} />
           <SearchResultsNav bookKey={bookKey} gridInsets={gridInsets} />

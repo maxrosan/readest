@@ -149,6 +149,11 @@ export class NotebookDocument {
     this.unsubscribe = store.subscribe(this.changed);
   }
 
+  /** The key of the section this is the notebook of. */
+  get sectionKey(): string {
+    return this.section.key;
+  }
+
   getState = (): NotebookDocumentState => {
     this.state ??= this.readState();
     return this.state;

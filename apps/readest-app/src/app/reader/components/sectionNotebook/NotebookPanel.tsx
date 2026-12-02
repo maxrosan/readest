@@ -46,6 +46,8 @@ interface NotebookPanelProps {
   /** The section being read, which may not be the one whose notebook is open. */
   currentSection: NotebookSection | null;
   theme: NotebookTheme;
+  /** Shows a passage of the book; false if its place can't be found. */
+  goToPassage?: (cfi: string) => Promise<boolean>;
 }
 
 const TOOLS: { tool: NotebookTool; label: string; Icon: IconType }[] = [
@@ -74,6 +76,7 @@ const NotebookPanel: React.FC<NotebookPanelProps> = ({
   session,
   currentSection,
   theme,
+  goToPassage,
 }) => {
   const _ = useTranslation();
   const iconSize = useResponsiveSize(18);
@@ -89,6 +92,7 @@ const NotebookPanel: React.FC<NotebookPanelProps> = ({
   });
   const [isOptionsOpen, setOptionsOpen] = useState(false);
   const [isTooLong, setTooLong] = useState(false);
+  const [passageNotice, setPassageNotice] = useState<'too-long' | 'lost' | null>(null);
 
   const { store, sync } = session;
   const storeState: NotebookStoreState = useSyncExternalStore(
@@ -141,6 +145,15 @@ const NotebookPanel: React.FC<NotebookPanelProps> = ({
     if (!editing) setTooLong(false);
   }, [editing]);
 
+  const request = panel?.request;
+  const access = storeState.access;
+  // Nothing can be added where nothing can be changed.
+  useEffect(() => {
+    if (request && access !== 'loading' && access !== 'ready') {
+      useSectionNotebookStore.getState().finishRequest(bookKey, request.nonce);
+    }
+  }, [bookKey, request, access]);
+
   if (!panel || !section) return null;
 
   const isReady = storeState.access === 'ready';
@@ -155,6 +168,16 @@ const NotebookPanel: React.FC<NotebookPanelProps> = ({
   const showBook = () => {
     if ((size?.height ?? 0) < NOTEBOOK_MIN_HEIGHT) close();
     else useSectionNotebookStore.getState().setNotebookMode(bookKey, 'split');
+  };
+
+  const openQuote = async (target: string) => {
+    if (!goToPassage) return;
+    setPassageNotice(null);
+    if (!(await goToPassage(target))) {
+      setPassageNotice('lost');
+      return;
+    }
+    if (panel.mode === 'full') showBook();
   };
 
   const paste = () => {
@@ -431,6 +454,16 @@ const NotebookPanel: React.FC<NotebookPanelProps> = ({
           {_("These notebooks can't be read. Nothing in them was changed.")}
         </p>
       )}
+      {passageNotice === 'lost' && (
+        <p role='alert' className='px-3 py-1 text-sm'>
+          {_("This passage wasn't found in the book. Its text is kept in the notebook.")}
+        </p>
+      )}
+      {passageNotice === 'too-long' && (
+        <p role='alert' className='px-3 py-1 text-sm'>
+          {_('This passage is too long to be added. Select a shorter one.')}
+        </p>
+      )}
       {isTooLong && (
         <p role='alert' className='px-3 py-1 text-sm'>
           {_('This text is too long to be saved. Split it into smaller ones.')}
@@ -446,6 +479,12 @@ const NotebookPanel: React.FC<NotebookPanelProps> = ({
             width={ink.width}
             theme={theme}
             onTextTooLong={() => setTooLong(true)}
+            request={access === 'ready' && doc.sectionKey === section.key ? request : null}
+            onRequestDone={(nonce, isDone) => {
+              setPassageNotice(request?.kind === 'quote' && !isDone ? 'too-long' : null);
+              useSectionNotebookStore.getState().finishRequest(bookKey, nonce);
+            }}
+            onOpenQuote={(quote) => void openQuote(quote.target)}
           />
         )}
       </div>
