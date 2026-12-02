@@ -157,11 +157,26 @@ export class NotebookStore {
   /** Deletes the item, unless another tab has changed it since. */
   remove(from: NotebookRecord): void {
     if (!this.canEdit()) return;
-    const source = this.resolve(from);
-    const shown = this.find(source.id);
-    if (!shown || shown.deletedAt !== undefined || shown.note !== source.note) return;
+    const shown = this.getCurrent(from);
+    if (!shown) return;
     this.setDelete(shown);
     this.changed();
+  }
+
+  /**
+   * What a record of this store's, or one `put` returned, is now; null if
+   * another tab or device has changed or deleted it since.
+   */
+  getCurrent(from: NotebookRecord): NotebookRecord | null {
+    const { id, note } = this.resolve(from);
+    const shown = this.state.records.find((record) => record.id === id);
+    return shown?.deletedAt === undefined && shown?.note === note ? shown : null;
+  }
+
+  /** Whether it can still change in place: nothing was sent, as far as this tab knows. */
+  isDraft(from: NotebookRecord): boolean {
+    const { id } = this.resolve(from);
+    return !this.file.records.some((record) => record.id === id);
   }
 
   /** Saves every change now; false if some of them could not be saved. */

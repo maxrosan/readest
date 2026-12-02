@@ -1,3 +1,4 @@
+import { toSegments, touchesPath } from './geometry';
 import type { InkPage, InkPoint, InkStroke } from './model';
 
 interface PageState {
@@ -7,55 +8,10 @@ interface PageState {
   updatedAt: number;
 }
 
-type Seg = [number, number, number, number];
-
-const ccw = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) =>
-  (cy - ay) * (bx - ax) > (by - ay) * (cx - ax);
-
-const intersects = (a: Seg, b: Seg) =>
-  ccw(a[0], a[1], b[0], b[1], b[2], b[3]) !== ccw(a[2], a[3], b[0], b[1], b[2], b[3]) &&
-  ccw(a[0], a[1], a[2], a[3], b[0], b[1]) !== ccw(a[0], a[1], a[2], a[3], b[2], b[3]);
-
-const pointSegDist = (px: number, py: number, s: Seg) => {
-  const dx = s[2] - s[0];
-  const dy = s[3] - s[1];
-  const len2 = dx * dx + dy * dy;
-  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - s[0]) * dx + (py - s[1]) * dy) / len2));
-  return Math.hypot(px - (s[0] + t * dx), py - (s[1] + t * dy));
-};
-
-const segDist = (a: Seg, b: Seg) =>
-  intersects(a, b)
-    ? 0
-    : Math.min(
-        pointSegDist(a[0], a[1], b),
-        pointSegDist(a[2], a[3], b),
-        pointSegDist(b[0], b[1], a),
-        pointSegDist(b[2], b[3], a),
-      );
-
-const segments = (pts: ArrayLike<InkPoint>): Seg[] => {
-  if (pts.length === 1) return [[pts[0]![0], pts[0]![1], pts[0]![0], pts[0]![1]]];
-  const out: Seg[] = [];
-  for (let i = 1; i < pts.length; i++) {
-    out.push([pts[i - 1]![0], pts[i - 1]![1], pts[i]![0], pts[i]![1]]);
-  }
-  return out;
-};
-
 /** Where a stroke is drawn now, as polylines; null when it isn't shown. */
 export type PlaceStroke = (stroke: InkStroke) => InkPoint[][] | null;
 
 const asStored: PlaceStroke = (stroke) => [stroke.points];
-
-/** Whether a path (eraser sweep or tap) comes within `radius` of the placed stroke. */
-const touches = (stroke: InkStroke, placed: InkPoint[][], pathSegs: Seg[], radius: number) => {
-  const reach = radius + stroke.width / 2;
-  return placed.some((points) => {
-    const strokeSegs = segments(points);
-    return pathSegs.some((e) => strokeSegs.some((s) => segDist(e, s) <= reach));
-  });
-};
 
 /**
  * Pure in-memory ink store with per-page undo/redo. Every mutation snapshots
@@ -98,12 +54,12 @@ export class HandwritingEditor {
     radius: number,
     place: PlaceStroke = asStored,
   ): number {
-    const eraserSegs = segments(path as InkPoint[]);
+    const eraserSegs = toSegments(path as InkPoint[]);
     if (eraserSegs.length === 0) return 0;
     const current = this.strokes(page);
     const kept = current.filter((stroke) => {
       const placed = place(stroke);
-      return !placed || !touches(stroke, placed, eraserSegs, radius);
+      return !placed || !touchesPath(placed, stroke.width, eraserSegs, radius);
     });
     const removed = current.length - kept.length;
     if (removed > 0) this.commit(page, kept);
@@ -112,10 +68,10 @@ export class HandwritingEditor {
 
   /** Whether any stroke on the page lies within `radius` of the point. */
   hits(page: string, point: InkPoint, radius: number, place: PlaceStroke = asStored): boolean {
-    const tap = segments([point]);
+    const tap = toSegments([point]);
     return this.strokes(page).some((stroke) => {
       const placed = place(stroke);
-      return !!placed && touches(stroke, placed, tap, radius);
+      return !!placed && touchesPath(placed, stroke.width, tap, radius);
     });
   }
 

@@ -1,6 +1,7 @@
 import { decodeRecord } from './codec';
 import { joinStrokes } from './limits';
 import type {
+  DecodedItem,
   NotebookItem,
   NotebookPaper,
   NotebookRecord,
@@ -69,12 +70,15 @@ export const mergeRecords = (
 };
 
 /** Every item that can be read, oldest first, and how many can't. */
-const decodeAll = (records: NotebookRecord[]) => {
+const decodeAll = (
+  records: NotebookRecord[],
+  decode: (record: NotebookRecord) => DecodedItem = decodeRecord,
+) => {
   const items: NotebookItem[] = [];
   const unreadable = { newer: 0, invalid: 0 };
   for (const record of records) {
     if (record.deletedAt !== undefined) continue;
-    const decoded = decodeRecord(record);
+    const decoded = decode(record);
     if (decoded.status === 'ok') items.push(decoded.item);
     else unreadable[decoded.status]++;
   }
@@ -99,12 +103,14 @@ const findVersions = (items: (TextItem | QuoteItem)[]): string[][] => {
 
 /**
  * What each section's notebook shows, by section key. `newer` and `invalid`
- * count the items this version can't read: kept, but not shown.
+ * count the items this version can't read: kept, but not shown. `decode` can
+ * remember what it has decoded.
  */
 export const readNotebooks = (
   records: NotebookRecord[],
+  decode?: (record: NotebookRecord) => DecodedItem,
 ): { notebooks: Map<string, NotebookContent>; newer: number; invalid: number } => {
-  const { items, newer, invalid } = decodeAll(records);
+  const { items, newer, invalid } = decodeAll(records, decode);
   const erased = erasedStrokes(items);
   // Two items can hold the same stroke.
   const seen = new Set<string>();

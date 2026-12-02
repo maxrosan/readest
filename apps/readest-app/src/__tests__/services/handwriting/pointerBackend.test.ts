@@ -343,3 +343,130 @@ describe('finger gestures while drawing', () => {
     expect(batch).toHaveBeenLastCalledWith([[9, 0, 0.5]], 'end', false);
   });
 });
+
+describe('a finger moving a notebook', () => {
+  const setup = (options?: { eraserOnly?: boolean }) => {
+    const el = new FakeElement();
+    const backend = new PointerHandwritingBackend();
+    const pan = vi.fn();
+    const batch = vi.fn();
+    const gesture = vi.fn();
+    backend.onPan(pan);
+    backend.onBatch(batch);
+    backend.onGesture(gesture);
+    backend.attach(el as unknown as HTMLElement, identity, options);
+    return { el, backend, pan, batch, gesture };
+  };
+  const touch = (el: FakeElement, type: string, id: number, x: number, y: number) =>
+    dispatch(el, type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y });
+
+  it('follows one finger while it moves, once a pen was seen', () => {
+    const { el, pan, batch } = setup();
+    dispatch(el, 'pointerover', {});
+    touch(el, 'pointerdown', 1, 100, 300);
+    touch(el, 'pointermove', 1, 100, 295);
+    expect(pan).not.toHaveBeenCalled();
+    touch(el, 'pointermove', 1, 101, 280);
+    touch(el, 'pointermove', 1, 101, 250);
+    touch(el, 'pointermove', 1, 103, 240);
+    touch(el, 'pointerup', 1, 103, 240);
+    expect(pan.mock.calls).toEqual([
+      [0, -30],
+      [2, -10],
+    ]);
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it('lets one finger draw while no pen was seen, and two move the notebook', () => {
+    const { el, pan, batch, gesture } = setup();
+    touch(el, 'pointerdown', 1, 100, 300);
+    touch(el, 'pointermove', 1, 100, 250);
+    touch(el, 'pointerup', 1, 100, 250);
+    expect(pan).not.toHaveBeenCalled();
+    expect(batch).toHaveBeenLastCalledWith(expect.any(Array), 'end', false);
+    batch.mockClear();
+
+    touch(el, 'pointerdown', 1, 100, 300);
+    touch(el, 'pointerdown', 2, 200, 300);
+    touch(el, 'pointermove', 1, 100, 280);
+    touch(el, 'pointermove', 2, 200, 280);
+    touch(el, 'pointermove', 1, 100, 260);
+    touch(el, 'pointerup', 1, 100, 260);
+    touch(el, 'pointerup', 2, 200, 280);
+    expect(pan.mock.calls).toEqual([[0, -20]]);
+    expect(batch.mock.calls.map(([, kind]) => kind)).not.toContain('end');
+    expect(gesture).not.toHaveBeenCalledWith({ action: 'undo' });
+  });
+
+  it('stops when the move is cancelled or the pen comes near', () => {
+    const { el, pan } = setup();
+    dispatch(el, 'pointerover', {});
+    touch(el, 'pointerdown', 1, 100, 300);
+    touch(el, 'pointermove', 1, 100, 280);
+    touch(el, 'pointermove', 1, 100, 270);
+    touch(el, 'pointercancel', 1, 100, 270);
+    touch(el, 'pointermove', 1, 100, 200);
+    expect(pan.mock.calls).toEqual([[0, -10]]);
+
+    pan.mockClear();
+    touch(el, 'pointerdown', 3, 100, 300);
+    touch(el, 'pointermove', 3, 100, 280);
+    touch(el, 'pointermove', 3, 100, 270);
+    dispatch(el, 'pointerover', { pointerId: 4 });
+    touch(el, 'pointermove', 3, 100, 200);
+    expect(pan.mock.calls).toEqual([[0, -10]]);
+  });
+
+  it('does not move anything while the pen draws, nor once the finger is up', () => {
+    const { el, pan, batch } = setup();
+    dispatch(el, 'pointerdown', { pointerId: 9, clientX: 5, clientY: 5 });
+    touch(el, 'pointerdown', 1, 100, 300);
+    touch(el, 'pointermove', 1, 100, 200);
+    touch(el, 'pointermove', 1, 100, 100);
+    dispatch(el, 'pointerup', { pointerId: 9 });
+    touch(el, 'pointerup', 1, 100, 100);
+    touch(el, 'pointermove', 1, 100, 0);
+    expect(pan).not.toHaveBeenCalled();
+    expect(batch).toHaveBeenLastCalledWith([[5, 5, 0.5]], 'end', false);
+  });
+
+  it('draws with a mouse, which has no pressure', () => {
+    const { el, batch } = setup();
+    dispatch(el, 'pointerdown', { pointerType: 'mouse', clientX: 3, clientY: 4 });
+    dispatch(el, 'pointerup', { pointerType: 'mouse' });
+    expect(batch).toHaveBeenLastCalledWith([[3, 4]], 'end', false);
+  });
+
+  it('only erases, and only takes the touch while it does, when asked to', () => {
+    const { el, batch, pan } = setup({ eraserOnly: true });
+    for (const pointerType of ['pen', 'touch', 'mouse']) {
+      dispatch(el, 'pointerdown', { pointerType, clientX: 1 });
+      const start = new Event('touchstart', { cancelable: true });
+      el.dispatchEvent(start);
+      expect(start.defaultPrevented).toBe(false);
+      dispatch(el, 'pointermove', { pointerType, clientX: 50 });
+      dispatch(el, 'pointerup', { pointerType });
+    }
+    expect(batch).not.toHaveBeenCalled();
+    expect(pan).not.toHaveBeenCalled();
+    expect(el.setPointerCapture).not.toHaveBeenCalled();
+
+    for (const tip of [
+      { button: 5, buttons: 32 },
+      { button: 2, buttons: 3 },
+    ]) {
+      dispatch(el, 'pointerdown', { ...tip, clientX: 1 });
+      const start = new Event('touchstart', { cancelable: true });
+      el.dispatchEvent(start);
+      expect(start.defaultPrevented).toBe(true);
+      dispatch(el, 'pointerup', { clientX: 2 });
+      expect(batch).toHaveBeenLastCalledWith([[1, 0, 0.5]], 'end', true);
+    }
+    // Let go of the button while the tip is down: it stops erasing, and draws nothing.
+    batch.mockClear();
+    dispatch(el, 'pointerdown', { button: 2, buttons: 3, clientX: 1 });
+    dispatch(el, 'pointermove', { buttons: 1, clientX: 9 });
+    dispatch(el, 'pointerup', {});
+    expect(batch.mock.calls.filter(([, , erase]) => !erase)).toEqual([]);
+  });
+});

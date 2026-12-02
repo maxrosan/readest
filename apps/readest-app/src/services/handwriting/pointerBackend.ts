@@ -34,14 +34,32 @@ export class PointerHandwritingBackend {
   private touchCount = 0;
   private touchMoved = false;
   private touchBlocked = false;
+  private panListener: ((dx: number, dy: number) => void) | null = null;
+  /** The first finger down, and where it was last told to have moved to. */
+  private pan: { id: number; x: number; y: number; isMoving: boolean } | null = null;
+  /** Only a pen's eraser tip or barrel button is taken: anything else is left alone. */
+  private eraserOnly = false;
+
+  /**
+   * Tells how far a finger moves, while it moves: one finger once a pen was
+   * seen, or two at any time. Fingers that move this way draw nothing.
+   */
+  onPan(listener: (dx: number, dy: number) => void) {
+    this.panListener = listener;
+  }
 
   onGesture(listener: (gesture: InkGesture) => void) {
     this.gestureListener = listener;
   }
 
-  attach(el: HTMLElement, toPage: (x: number, y: number) => InkPoint) {
+  attach(
+    el: HTMLElement,
+    toPage: (x: number, y: number) => InkPoint,
+    options?: { eraserOnly?: boolean },
+  ) {
     this.detach();
     this.el = el;
+    this.eraserOnly = !!options?.eraserOnly;
     this.toPage = toPage;
     el.addEventListener('pointerdown', this.onDown);
     el.addEventListener('pointermove', this.onMove);
@@ -83,6 +101,7 @@ export class PointerHandwritingBackend {
    * Pointer events still arrive.
    */
   private claimTouch = (e: Event) => {
+    if (this.eraserOnly && this.activePointerId === null) return;
     if (e.cancelable) e.preventDefault();
   };
 
@@ -93,6 +112,7 @@ export class PointerHandwritingBackend {
 
   private onDown = (e: PointerEvent) => {
     if (!this.toPage) return;
+    if (this.eraserOnly && !this.isEraserEvent(e)) return;
     const isTouch = e.pointerType === 'touch';
 
     this.onHover(e);
@@ -102,6 +122,7 @@ export class PointerHandwritingBackend {
         this.touchCount = 0;
         this.touchMoved = false;
         this.touchBlocked = this.activePointerType === 'pen';
+        this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY, isMoving: false };
       }
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this.touchCount = Math.max(this.touchCount, this.touches.size);
@@ -132,10 +153,16 @@ export class PointerHandwritingBackend {
     if (origin && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 12) {
       this.touchMoved = true;
     }
+    this.movePan(e);
     if (e.pointerId !== this.activePointerId || !this.toPage) return;
     const erasing = this.isEraserEvent(e);
     if (erasing !== this.erasing) {
       this.flush('end');
+      if (this.eraserOnly) {
+        this.activePointerId = null;
+        this.activePointerType = null;
+        return;
+      }
       this.erasing = erasing;
     }
     const coalesced = e.getCoalescedEvents?.();
@@ -143,6 +170,22 @@ export class PointerHandwritingBackend {
     for (const ev of events) this.pending.push(this.samplePoint(ev));
     this.schedule();
   };
+
+  private movePan(e: PointerEvent) {
+    const pan = this.pan;
+    const isPanning =
+      !!this.panListener &&
+      pan?.id === e.pointerId &&
+      this.touches.has(e.pointerId) &&
+      this.touchMoved &&
+      !this.touchBlocked &&
+      this.activePointerType !== 'pen' &&
+      (this.penSeen || this.touchCount > 1);
+    if (!pan || !isPanning) return;
+    // From where it was once it was seen to move, so it doesn't jump.
+    if (pan.isMoving) this.panListener?.(e.clientX - pan.x, e.clientY - pan.y);
+    this.pan = { ...pan, x: e.clientX, y: e.clientY, isMoving: true };
+  }
 
   private onUp = (e: PointerEvent) => {
     const origin = this.touches.get(e.pointerId);
