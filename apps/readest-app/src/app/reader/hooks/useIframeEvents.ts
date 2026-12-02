@@ -12,6 +12,7 @@ import {
 import { NATIVE_CAPTURED_TURN_ATTRIBUTE } from '@/app/reader/utils/turnGestureArena';
 import { getCapturedTurnStyle } from '@/app/reader/hooks/useCapturedTurn';
 import {
+  dispatchTouchAbandoned,
   dispatchTouchInterceptors,
   isLayeredTurnGestureActive,
   TOUCH_TAP_SLOP_PX,
@@ -266,6 +267,7 @@ export const useTouchEvent = (bookKey: string) => {
     if (!reflowableMultiTouchRef.current) {
       reflowableMultiTouchRef.current = true;
       cancelClaimedSingleTouch(e, t0);
+      dispatchTouchAbandoned(bookKey);
     }
     clearSingleTouchState();
     return true;
@@ -282,6 +284,7 @@ export const useTouchEvent = (bookKey: string) => {
     // first finger already claimed would otherwise sit frozen over the
     // page until the next touchstart (readest#6239).
     cancelClaimedSingleTouch(e, t0);
+    dispatchTouchAbandoned(bookKey);
     pinchPendingRef.current = true;
     isPinchingRef.current = false;
     initialTouch0Ref.current = t0;

@@ -34,6 +34,7 @@ import QuickActionMenu from './annotator/QuickActionMenu';
 import SidebarToggler from './SidebarToggler';
 import BookmarkToggler from './BookmarkToggler';
 import NotebookToggler from './NotebookToggler';
+import { SectionNotebookHeaderButton } from './sectionNotebook/SectionNotebook';
 import TranslationToggler from './TranslationToggler';
 import DuoBookModeToggler from './DuoBookModeToggler';
 import ViewMenu from './ViewMenu';
@@ -369,6 +370,7 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
         <div className='header-tools-end bg-base-100 z-20 ms-auto flex h-full min-w-max items-center gap-x-4 ps-2 max-[350px]:gap-x-2'>
           <TranslationToggler bookKey={bookKey} />
           <NotebookToggler bookKey={bookKey} />
+          <SectionNotebookHeaderButton bookKey={bookKey} />
           <Dropdown
             label={_('View Options')}
             containerClassName='h-8'

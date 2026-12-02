@@ -63,6 +63,22 @@ export const dispatchTouchInterceptors = (bookKey: string, detail: TouchDetail):
   return false;
 };
 
+// Told when a single-finger gesture ends without an end or cancel phase: a
+// second finger turned it into a pinch or a two-finger scroll. Interceptors
+// that only watched it (and so never claimed it) drop what they showed.
+const abandonListeners = new Set<(bookKey: string) => void>();
+
+export const onTouchAbandoned = (listener: (bookKey: string) => void): (() => void) => {
+  abandonListeners.add(listener);
+  return () => {
+    abandonListeners.delete(listener);
+  };
+};
+
+export const dispatchTouchAbandoned = (bookKey: string): void => {
+  for (const listener of abandonListeners) listener(bookKey);
+};
+
 /**
  * React hook for registering a touch interceptor with automatic cleanup.
  * The handler ref is updated on every render so the interceptor always

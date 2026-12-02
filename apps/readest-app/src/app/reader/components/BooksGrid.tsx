@@ -47,6 +47,9 @@ import HintInfo from './HintInfo';
 import ReadingRuler from './ReadingRuler';
 import DoubleBorder from './DoubleBorder';
 import ReadingStatsTracker from './ReadingStatsTracker';
+import NotebookLayout, { useBookInsets } from './sectionNotebook/NotebookLayout';
+import NotebookPullUp from './sectionNotebook/NotebookPullUp';
+import SectionNotebook from './sectionNotebook/SectionNotebook';
 
 interface BooksGridProps {
   bookKeys: string[];
@@ -110,8 +113,8 @@ interface BookCellProps {
 const BookCellInner: React.FC<BookCellProps> = ({
   bookKey,
   index,
-  gridInsets: cellInsets,
-  chromeInsets: chromeCellInsets,
+  gridInsets: screenCellInsets,
+  chromeInsets: screenChromeInsets,
   spansWidth,
   screenInsets,
   cornerRadii,
@@ -127,6 +130,9 @@ const BookCellInner: React.FC<BookCellProps> = ({
   // "destructure-subscribes-the-whole-store" rationale.
   const getConfig = useBookDataStore((s) => s.getConfig);
   const getBookData = useBookDataStore((s) => s.getBookData);
+  // Below an open section notebook, the book leaves the bottom safe area to it.
+  const cellInsets = useBookInsets(bookKey, screenCellInsets);
+  const chromeCellInsets = useBookInsets(bookKey, screenChromeInsets);
 
   // Per-cell reactive subscriptions. viewState carries `viewSettings` and
   // `ribbonVisible`, which gate the chrome this cell mounts (Show Header / Show
@@ -219,29 +225,26 @@ const BookCellInner: React.FC<BookCellProps> = ({
       : 'calc(100%)';
 
   return (
-    <div
-      id={`gridcell-${bookKey}`}
-      // Layered page turns (slide/curl) snapshot this element, so the page
-      // header and footer rendered as siblings of the viewer turn with the
-      // page in both layers.
-      data-view-transition-root=''
-      className={clsx(
-        'relative h-full w-full overflow-hidden',
-        appServiceHasRoundedWindow && 'rounded-window',
-      )}
-    >
-      <HeaderBar
-        bookKey={bookKey}
-        gridInsets={chromeGridInsets}
-        screenInsets={screenInsets}
-        bookTitle={book.title}
-        isTopLeft={index === 0}
-        isHoveredAnim={isHoveredAnim}
-        onCloseBook={onCloseBook}
-        onGoToLibrary={onGoToLibrary}
-        onDropdownOpenChange={onDropdownOpenChange}
-      />
-      {/*
+    <NotebookLayout
+      bookKey={bookKey}
+      insets={screenCellInsets}
+      isAnimated={!(viewSettings.isEink && !viewSettings.isColorEink)}
+      className={clsx(appServiceHasRoundedWindow && 'rounded-window')}
+      notebook={<SectionNotebook bookKey={bookKey} />}
+      book={
+        <>
+          <HeaderBar
+            bookKey={bookKey}
+            gridInsets={chromeGridInsets}
+            screenInsets={screenInsets}
+            bookTitle={book.title}
+            isTopLeft={index === 0}
+            isHoveredAnim={isHoveredAnim}
+            onCloseBook={onCloseBook}
+            onGoToLibrary={onGoToLibrary}
+            onDropdownOpenChange={onDropdownOpenChange}
+          />
+          {/*
         bg-base-100: while the pull-down bookmark gesture translates this
         wrapper, the transform makes it a stacking context, which isolates the
         texture's mix-blend-mode (.foliate-viewer::before) from any backdrop
@@ -249,123 +252,126 @@ const BookCellInner: React.FC<BookCellProps> = ({
         An opaque background inside the wrapper keeps the blend backdrop with
         the transformed group, so the drag is luminance-invariant.
       */}
-      <div ref={slideRef} className='bg-base-100 absolute inset-0'>
-        <FoliateViewer
-          key={viewerKey}
-          bookKey={bookKey}
-          bookDoc={bookDoc}
-          config={config}
-          gridInsets={gridInsets}
-          contentInsets={contentInsets}
-        />
-        {viewSettings.vertical && viewSettings.scrolled && (
-          <>
-            {(showFooter || viewSettings.doubleBorder) && (
-              <div
-                className='bg-base-100 absolute left-0 top-0 h-full'
-                style={{
-                  width: `calc(${Math.max(footerReservesBand(viewSettings) ? 16 : 0, contentInsets.left) + (viewSettings.doubleBorder ? 32 : 0)}px)`,
-                  height: sideStripHeight,
+          <div ref={slideRef} className='bg-base-100 absolute inset-0'>
+            <FoliateViewer
+              key={viewerKey}
+              bookKey={bookKey}
+              bookDoc={bookDoc}
+              config={config}
+              gridInsets={gridInsets}
+              contentInsets={contentInsets}
+            />
+            {viewSettings.vertical && viewSettings.scrolled && (
+              <>
+                {(showFooter || viewSettings.doubleBorder) && (
+                  <div
+                    className='bg-base-100 absolute left-0 top-0 h-full'
+                    style={{
+                      width: `calc(${Math.max(footerReservesBand(viewSettings) ? 16 : 0, contentInsets.left) + (viewSettings.doubleBorder ? 32 : 0)}px)`,
+                      height: sideStripHeight,
+                    }}
+                  />
+                )}
+                {(showHeader || viewSettings.doubleBorder) && (
+                  <div
+                    className='bg-base-100 absolute right-0 top-0 h-full'
+                    style={{
+                      width: `calc(${Math.max(showHeader ? 16 : 0, contentInsets.right) + (viewSettings.doubleBorder ? 32 : 0)}px)`,
+                      height: sideStripHeight,
+                    }}
+                  />
+                )}
+              </>
+            )}
+            {viewSettings.vertical && viewSettings.doubleBorder && (
+              <DoubleBorder
+                showHeader={showHeader}
+                showFooter={showFooter}
+                borderColor={viewSettings.borderColor}
+                horizontalGap={horizontalGapPercent}
+                insets={{
+                  ...viewInsets,
+                  top: gridInsets.top + viewInsets.top,
+                  bottom: gridInsets.bottom + viewInsets.bottom,
                 }}
               />
             )}
-            {(showHeader || viewSettings.doubleBorder) && (
-              <div
-                className='bg-base-100 absolute right-0 top-0 h-full'
-                style={{
-                  width: `calc(${Math.max(showHeader ? 16 : 0, contentInsets.right) + (viewSettings.doubleBorder ? 32 : 0)}px)`,
-                  height: sideStripHeight,
-                }}
+            {showHeader && (
+              <SectionInfo
+                bookKey={bookKey}
+                showDoubleBorder={viewSettings.vertical && viewSettings.doubleBorder}
+                isScrolled={viewSettings.scrolled}
+                isVertical={viewSettings.vertical}
+                isEink={viewSettings.isEink}
+                horizontalGap={horizontalGapPercent}
+                contentInsets={contentInsets}
+                gridInsets={gridInsets}
+                columnGap={columnGap}
+                hidden={pageOverflowing}
               />
             )}
-          </>
-        )}
-        {viewSettings.vertical && viewSettings.doubleBorder && (
-          <DoubleBorder
-            showHeader={showHeader}
-            showFooter={showFooter}
-            borderColor={viewSettings.borderColor}
-            horizontalGap={horizontalGapPercent}
-            insets={{
-              ...viewInsets,
-              top: gridInsets.top + viewInsets.top,
-              bottom: gridInsets.bottom + viewInsets.bottom,
-            }}
-          />
-        )}
-        {showHeader && (
-          <SectionInfo
-            bookKey={bookKey}
-            showDoubleBorder={viewSettings.vertical && viewSettings.doubleBorder}
-            isScrolled={viewSettings.scrolled}
-            isVertical={viewSettings.vertical}
-            isEink={viewSettings.isEink}
-            horizontalGap={horizontalGapPercent}
-            contentInsets={contentInsets}
-            gridInsets={gridInsets}
-            columnGap={columnGap}
-            hidden={pageOverflowing}
-          />
-        )}
-        <HintInfo
-          bookKey={bookKey}
-          showDoubleBorder={viewSettings.vertical && viewSettings.doubleBorder}
-          isScrolled={viewSettings.scrolled}
-          isVertical={viewSettings.vertical}
-          isEink={viewSettings.isEink}
-          horizontalGap={horizontalGapPercent}
-          contentInsets={contentInsets}
-          gridInsets={gridInsets}
-          columnGap={columnGap}
-        />
-        {viewSettings.readingRulerEnabled && viewState?.inited && (
-          <ReadingRuler
-            bookKey={bookKey}
-            isVertical={viewSettings.vertical}
-            rtl={viewSettings.rtl}
-            lines={viewSettings.readingRulerLines}
-            position={viewSettings.readingRulerPosition}
-            opacity={viewSettings.readingRulerOpacity}
-            color={viewSettings.readingRulerColor}
-            bookFormat={book.format}
-            viewSettings={viewSettings}
-            gridInsets={gridInsets}
-          />
-        )}
-        {showFooter && (
-          <ProgressBar
-            bookKey={bookKey}
-            horizontalGap={horizontalGapPercent}
-            contentInsets={contentInsets}
-            gridInsets={gridInsets}
-            columnGap={columnGap}
-            cornerRadii={cornerRadii}
-            hidden={pageOverflowing}
-          />
-        )}
-      </div>
-      {/* After the page chrome so it can't paint over ink near the edges. */}
-      <HandwritingOverlay bookKey={bookKey} gridInsets={gridInsets} />
-      <BookmarkPullDown bookKey={bookKey} ribbonHidden={!!hoveredBookKey} slideRef={slideRef} />
-      <PageNavigationButtons bookKey={bookKey} isDropdownOpen={isDropdownOpen} />
-      <JumpReturn bookKey={bookKey} gridInsets={gridInsets} />
-      <SearchResultsNav bookKey={bookKey} gridInsets={gridInsets} />
-      <VimCommandLine bookKey={bookKey} gridInsets={gridInsets} />
-      <BooknotesNav bookKey={bookKey} gridInsets={gridInsets} toc={bookDoc.toc || []} />
-      <FootnotePopup bookKey={bookKey} bookDoc={bookDoc} gridInsets={gridInsets} />
-      {/* After FootnotePopup so the lookup popups stack above the footnote
+            <HintInfo
+              bookKey={bookKey}
+              showDoubleBorder={viewSettings.vertical && viewSettings.doubleBorder}
+              isScrolled={viewSettings.scrolled}
+              isVertical={viewSettings.vertical}
+              isEink={viewSettings.isEink}
+              horizontalGap={horizontalGapPercent}
+              contentInsets={contentInsets}
+              gridInsets={gridInsets}
+              columnGap={columnGap}
+            />
+            {viewSettings.readingRulerEnabled && viewState?.inited && (
+              <ReadingRuler
+                bookKey={bookKey}
+                isVertical={viewSettings.vertical}
+                rtl={viewSettings.rtl}
+                lines={viewSettings.readingRulerLines}
+                position={viewSettings.readingRulerPosition}
+                opacity={viewSettings.readingRulerOpacity}
+                color={viewSettings.readingRulerColor}
+                bookFormat={book.format}
+                viewSettings={viewSettings}
+                gridInsets={gridInsets}
+              />
+            )}
+            {showFooter && (
+              <ProgressBar
+                bookKey={bookKey}
+                horizontalGap={horizontalGapPercent}
+                contentInsets={contentInsets}
+                gridInsets={gridInsets}
+                columnGap={columnGap}
+                cornerRadii={cornerRadii}
+                hidden={pageOverflowing}
+              />
+            )}
+          </div>
+          {/* After the page chrome so it can't paint over ink near the edges. */}
+          <HandwritingOverlay bookKey={bookKey} gridInsets={gridInsets} />
+          <BookmarkPullDown bookKey={bookKey} ribbonHidden={!!hoveredBookKey} slideRef={slideRef} />
+          <NotebookPullUp bookKey={bookKey} slideRef={slideRef} />
+          <PageNavigationButtons bookKey={bookKey} isDropdownOpen={isDropdownOpen} />
+          <JumpReturn bookKey={bookKey} gridInsets={gridInsets} />
+          <SearchResultsNav bookKey={bookKey} gridInsets={gridInsets} />
+          <VimCommandLine bookKey={bookKey} gridInsets={gridInsets} />
+          <BooknotesNav bookKey={bookKey} gridInsets={gridInsets} toc={bookDoc.toc || []} />
+          <FootnotePopup bookKey={bookKey} bookDoc={bookDoc} gridInsets={gridInsets} />
+          {/* After FootnotePopup so the lookup popups stack above the footnote
           popup (and its dismiss overlay) when the user selects text inside it.
           The selection toolbar no longer rides on this order — it has its own
           z-[43] band, above the footnote popup's z-[42] (#6145). */}
-      <Annotator bookKey={bookKey} contentInsets={contentInsets} gridInsets={gridInsets} />
-      <FooterBar
-        bookKey={bookKey}
-        bookFormat={book.format}
-        isHoveredAnim={false}
-        gridInsets={chromeGridInsets}
-      />
-      <ReadingStatsTracker bookKey={bookKey} />
-    </div>
+          <Annotator bookKey={bookKey} contentInsets={contentInsets} gridInsets={gridInsets} />
+          <FooterBar
+            bookKey={bookKey}
+            bookFormat={book.format}
+            isHoveredAnim={false}
+            gridInsets={chromeGridInsets}
+          />
+          <ReadingStatsTracker bookKey={bookKey} />
+        </>
+      }
+    />
   );
 };
 

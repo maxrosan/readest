@@ -74,6 +74,8 @@ vi.mock('@/store/readerProgressStore', () => {
   return {
     useBookProgress: () => progress,
     getBookProgress: () => progress,
+    useBookProgressValue: <T,>(_key: string | null, select: (value: BookProgress) => T) =>
+      select(progress),
     usePagePreview: () => null,
   };
 });
